@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#18222e" />
+    <title>Práctica en Providencia · VW Escarabajo</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Simulador de conducción por Providencia"></canvas>
+    <div class="shade"></div>
+    <header>
+      <div class="location panel">
+        <svg
+          class="logo"
+          viewBox="0 0 48 48"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.3"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M6 32v-5q0-4 5-6C13 11 16 9 24 9s11 2 13 12q5 2 5 6v5M13 21q11-3 22 0M12 21l-4-3m28 3 4-3M24 21v9M5 33q19 3 38 0M9 34v4h5v-4m20 0v4h5v-4"
+          />
+          <circle cx="13" cy="27" r="3" />
+          <circle cx="35" cy="27" r="3" />
+        </svg>
+        <div>
+          <div class="rank">
+            <strong id="rank"></strong>
+            <h1>Providencia</h1>
+          </div>
+          <div class="points">
+            <strong id="points">0</strong> <span id="unit">pts</span> <span id="next"></span>
+          </div>
+          <div class="meter"><div id="xp"></div></div>
+        </div>
+      </div>
+      <nav>
+        <button id="night" class="panel" title="Carreras nocturnas (N)" aria-label="Carreras nocturnas">
+          <svg viewBox="0 0 24 24">
+            <path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z" />
+            <path d="M17 3v6m-3-3h6" /></svg
+          ><span>Carreras</span><kbd>N</kbd>
+        </button>
+        <button
+          id="duty"
+          class="panel"
+          title="Turnos de taxi, ambulancia, carabineros y bomberos (T)"
+          aria-label="Turnos"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M5 17v-5a7 7 0 0 1 14 0v5M3 20h18v-3H3zM12 2v1M4 5l1 1M20 5l-1 1" /></svg
+          ><span>Turnos</span><kbd>T</kbd>
+        </button>
+        <button id="free" class="panel" title="Modo libre (L)" aria-label="Modo libre">
+          <svg viewBox="0 0 24 24"><path d="M3 17c4 0 4-10 9-10s5 10 9 10M16 13l5 4-5 4" /></svg
+          ><span>Libre</span><kbd>L</kbd>
+        </button>
+        <button id="camera" class="panel" title="Cambiar cámara (C)">
+          <svg viewBox="0 0 24 24">
+            <path
+              d="M3 6.8h4L9 4h6l2 2.8h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z"
+            />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+          <span id="view">Seguimiento</span><kbd>C</kbd>
+        </button>
+        <button
+          id="audio"
+          class="panel round"
+          title="Activar sonido (F)"
+          aria-label="Sonido"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M3 9h4l5-4v14l-5-4H3z" />
+            <path class="off" d="m16 10 5 5m0-5-5 5" />
+            <path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+          </svg>
+        </button>
+        <button id="pause" class="panel round" title="Pausa y controles (Esc)" aria-label="Pausa y controles">
+          <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+          </svg>
+        </button>
+      </nav>
+    </header>
+    <div id="timer" class="panel" hidden>
+      <span id="raceName"></span><b id="elapsed"></b><span id="penalty"></span>
+    </div>
+    <div id="countdown" hidden></div>
+    <div id="rear" class="panel" hidden>Vista trasera</div>
+    <div id="notice" class="panel" hidden><span id="rule"></span><span id="meters"></span></div>
+    <button id="weather" class="panel" title="Hora y clima">
+      <b id="clock"></b> <span id="skyName"></span>
+    </button>
+    <div class="condition panel">
+      <span id="health"></span>
+      <div class="meter"><div id="integrity"></div></div>
+    </div>
+    <section id="feedback" aria-live="polite"></section>
+    <div id="cue" class="panel" hidden></div>
+    <aside class="map panel">
+      <div class="job">
+        <div class="route">
+          <b id="turn"></b>
+          <div><strong id="direction"></strong><span id="road"></span></div>
+        </div>
+        <div id="task"></div>
+        <div id="goal"></div>
+        <div class="meter" hidden><div id="wait"></div></div>
+      </div>
+      <button id="map" title="Ver posición en Google Maps (M)">
+        <canvas id="mini" width="480" height="296"></canvas>
+        <span class="expand"
+          ><svg viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6" /></svg
+        ></span>
+        <span class="street"
+          ><svg viewBox="0 0 24 24">
+            <path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z" />
+            <circle cx="12" cy="10" r="2.7" /></svg
+          ><span id="street"></span
+        ></span>
+      </button>
+      <a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+        >© OpenStreetMap</a
+      >
+    </aside>
+    <div class="hints panel">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Conducir</span>
+      <span><kbd>Espacio</kbd> Frenar</span>
+      <span><kbd>Shift</kbd> Potencia</span>
+      <span class="signalKeys"><kbd>Q</kbd><kbd>E</kbd> Señalizar</span>
+      <span class="signalKeys"><kbd>X</kbd> Emergencia</span>
+      <span id="sirenHint" hidden><kbd>H</kbd> Sirena</span>
+      <span id="actionHint" hidden><kbd>G</kbd> <span id="actionName"></span></span>
+      <span class="cabinKeys"><kbd>,</kbd><kbd>.</kbd> Mirar a los lados</span>
+      <span><kbd>R</kbd> Reubicar</span>
+    </div>
+    <aside class="speed panel">
+      <svg viewBox="-100 -100 200 200" id="dial" aria-hidden="true">
+        <path id="track" />
+        <path id="progress" />
+        <g id="ticks"></g>
+      </svg>
+      <span id="limit" aria-label="Límite de velocidad"></span>
+      <div id="speed">0</div>
+      <div class="unit">km/h</div>
+      <div class="indicator" id="leftSignal">➜</div>
+      <div class="indicator" id="rightSignal">➜</div>
+      <div id="gear">N</div>
+    </aside>
+    <dialog id="menu" class="panel">
+      <h2>Pausa</h2>
+      <p id="stats"></p>
+      <div class="columns">
+        <section>
+          <h3>Práctica</h3>
+          <p id="challenge"></p>
+          <div id="history"></div>
+          <h3>Puntaje</h3>
+          <p>Una infracción resta tres veces el premio. Los niveles alcanzados se conservan.</p>
+          <dl>
+            <dt>Pare, roja o preferencia</dt>
+            <dd>+1.000 / −3.000</dd>
+            <dt>Lomo a 20 km/h o menos</dt>
+            <dd>+500 / −1.500</dd>
+            <dt>120 m al límite o menos</dt>
+            <dd>+500</dd>
+            <dt>Control de velocidad</dt>
+            <dd>+500</dd>
+            <dt>Más de 100 m sobre el límite</dt>
+            <dd>−1.500</dd>
+            <dt>200 m sin incidentes</dt>
+            <dd>+1.000</dd>
+            <dt>Golpe fuerte en la solera</dt>
+            <dd>−300</dd>
+            <dt>Conducir fuera de la calzada</dt>
+            <dd>−1.500</dd>
+            <dt>Derribar mobiliario</dt>
+            <dd>−600</dd>
+            <dt>Choque o atropello</dt>
+            <dd>−3.000</dd>
+            <dt>Sentido contrario</dt>
+            <dd>−1.500</dd>
+            <dt>Recoger y entregar</dt>
+            <dd>+2.000 y +6.000</dd>
+          </dl>
+        </section>
+        <section>
+          <h3>Hora y clima</h3>
+          <label class="sky"
+            >Hora <input id="hour" type="range" min="0" max="23.9" step="0.1" /> <b id="hourLabel"></b
+          ></label>
+          <label class="sky"
+            >Cielo
+            <select id="sky"></select
+          ></label>
+          <h3>Controles</h3>
+          <dl>
+            <dt>Acelerar y girar</dt>
+            <dd>W A D o flechas</dd>
+            <dt>Frenar y retroceder</dt>
+            <dd>S o ↓</dd>
+            <dt>Más potencia al acelerar o frenar</dt>
+            <dd>Shift</dd>
+            <dt>Freno</dt>
+            <dd>Espacio</dd>
+            <dt>Señalizar izquierda o derecha</dt>
+            <dd>Q o E</dd>
+            <dt>Intermitentes de emergencia</dt>
+            <dd>X</dd>
+            <dt>Cambiar cámara</dt>
+            <dd>C o 1, 2, 3</dd>
+            <dt>Mirar atrás</dt>
+            <dd>Mantener V</dd>
+            <dt>Reparar y reubicar</dt>
+            <dd>R</dd>
+            <dt>Derrapar</dt>
+            <dd>Espacio al doblar rápido</dd>
+            <dt>Turnos de servicio</dt>
+            <dd>T</dd>
+            <dt>Sirena en turno de emergencia</dt>
+            <dd>H</dd>
+            <dt>Disparar o lanzar agua</dt>
+            <dd>Mantener G</dd>
+            <dt>Modo libre</dt>
+            <dd>L</dd>
+            <dt>Sonido</dt>
+            <dd>F</dd>
+            <dt>Google Maps</dt>
+            <dd>M</dd>
+          </dl>
+          <p>
+            Detente en la zona amarilla de la derecha hasta que terminen de subir o bajar los pasajeros o el
+            conductor regrese al auto. El exceso de velocidad se sanciona después de 100 m continuos sobre el
+            límite. Con F activas el sonido.
+          </p>
+          <button id="changeFree">Modo libre <kbd>L</kbd></button>
+          <button id="changeRace">Carreras nocturnas <kbd>N</kbd></button>
+          <button id="restart">Empezar de cero</button>
+        </section>
+      </div>
+      <button class="primary" id="resume" autofocus>Continuar <kbd>Esc</kbd></button>
+      <small
+        >Las ubicaciones y reglas son aproximadas para practicar.
+        <a
+          href="https://providencia.cl/provi/site/docs/20251216/20251216102015/ruta_vegana.pdf"
+          target="_blank"
+          rel="noopener"
+          >Ruta vegana</a
+        >
+        · <a href="/providencia.json" download>Datos del mapa</a> © OpenStreetMap · Contiene datos modificados
+        de Copernicus Sentinel-2, 2026 ·
+        <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a> ·
+        <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener"
+          >Relieve de Tilezen</a
+        ></small
+      >
+    </dialog>
+    <dialog id="races" class="panel">
+      <h2 id="courseTitle"></h2>
+      <p id="raceIntro">
+        Cruza los pórticos en orden y mejora tu tiempo. Las infracciones se sancionan solo a 120 m o menos de
+        una patrulla. Los choques y atropellos siempre cuentan.
+      </p>
+      <div id="result" hidden>
+        <b id="time"></b>
+        <p id="breakdown"></p>
+      </div>
+      <div id="choices"></div>
+      <p>Cada infracción suma 3 s y reubicar el auto suma 5 s. Los puntos se comparten con la práctica.</p>
+      <button id="day" class="primary">Volver al encargo de día</button>
+      <button id="back">Continuar <kbd>Esc</kbd></button>
+    </dialog>
+    <dialog id="duties" class="panel">
+      <h2>Turnos</h2>
+      <p>
+        Con la sirena encendida puedes pasar un pare o una roja, exceder la velocidad y subirte a la solera
+        sin multas, y los autos te abren paso. Los choques y atropellos siempre cuentan.
+      </p>
+      <div id="dutyChoices"></div>
+      <button id="offDuty" class="primary">Terminar el turno y volver al Escarabajo</button>
+      <button id="closeDuties">Continuar <kbd>Esc</kbd></button>
+    </dialog>
+    <dialog id="atlas" class="panel">
+      <div>
+        <h2>Google Maps</h2>
+        <button id="close" aria-label="Cerrar mapa">×</button>
+      </div>
+      <iframe
+        title="Posición del Escarabajo en Google Maps"
+        referrerpolicy="no-referrer-when-downgrade"
+      ></iframe>
+      <a id="external" target="_blank" rel="noopener">Abrir en Google Maps ↗</a>
+    </dialog>
+    <div id="loading">Preparando Providencia…</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

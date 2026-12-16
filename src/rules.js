@@ -1,0 +1,386 @@
+import { clamp, key } from './drive.js'
+
+export const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+export const point = (s, t, o = 0) => ({ x: s.x + s.dx * t - s.dz * o, z: s.z + s.dz * t + s.dx * o })
+export const along = (s, p) => (p.x - s.x) * s.dx + (p.z - s.z) * s.dz
+export const across = (s, p) => (p.z - s.z) * s.dx - (p.x - s.x) * s.dz
+const dot = (a, b) => a.dx * b.dx + a.dz * b.dz
+
+export const cycleTime = (mark, time) => (time + mark.offset + mark.axis * 16) % (mark.period ?? 32)
+
+export function phase(mark, time) {
+  const t = cycleTime(mark, time)
+  return t < 12.5 ? 'green' : t < 15 ? 'yellow' : 'red'
+}
+
+export function humpHeight(t) {
+  return Math.abs(t) < 1.8 ? 0.08 * (1 + Math.cos((t * Math.PI) / 1.8)) : 0
+}
+
+function discardDeadEnds(routes) {
+  const usable = new Set(routes)
+  for (const edge of routes) edge.next = edge.options[0]
+  let shrinking = true
+  while (shrinking) {
+    shrinking = false
+    for (const edge of usable) {
+      edge.options = edge.options.filter((next) => usable.has(next))
+      if (edge.options.length) continue
+      usable.delete(edge)
+      shrinking = true
+    }
+  }
+  for (const edge of routes) {
+    edge.deadEnd = !usable.has(edge)
+    edge.next = edge.options[0] ?? edge.next
+    if (edge.forks && !edge.forks.every((fork) => usable.has(fork))) delete edge.forks
+  }
+}
+
+function streetGraph(segments) {
+  const nodes = new Map()
+  function junction(x, z) {
+    const id = x + ',' + z
+    if (!nodes.has(id)) nodes.set(id, { x, z, arms: [], out: [] })
+    return nodes.get(id)
+  }
+  const routes = []
+  for (const s of segments) {
+    const a = junction(s.x, s.z),
+      b = junction(s.u, s.v)
+    s.marks = []
+    for (const sign of [1, -1]) {
+      const from = sign === 1 ? a : b,
+        to = sign === 1 ? b : a
+      const edge = {
+        s,
+        from,
+        to,
+        x: from.x,
+        z: from.z,
+        dx: s.dx * sign,
+        dz: s.dz * sign,
+        sign,
+        length: s.length,
+      }
+      to.arms.push(edge)
+      if (!s.oneWay || s.oneWay === sign) {
+        from.out.push(edge)
+        routes.push(edge)
+      }
+    }
+  }
+  for (const edge of routes) {
+    const score = (next) => dot(edge, next) + (edge.s.name === next.s.name ? 0.4 : 0)
+    edge.options = edge.to.out
+      .filter((next) => next.s !== edge.s && dot(edge, next) > -0.65)
+      .sort((a, b) => score(b) - score(a))
+    if (edge.s.oneWay && edge.s.lanes === 2) {
+      const forks = edge.to.out.filter(
+        (n) => n.s.name === edge.s.name && n.s.oneWay && n.s.lanes === 1 && dot(n, edge) > 0.8,
+      )
+      if (forks.length === 2)
+        edge.forks = forks.sort((a, b) => across(edge, point(b, 1)) - across(edge, point(a, 1)))
+    }
+  }
+  discardDeadEnds(routes)
+  return { routes, nodes }
+}
+
+function junctions(nodes) {
+  const junctions = []
+  for (const node of nodes.values()) {
+    if (node.arms.length < 3 || node.junction) continue
+    const members = new Set([node])
+    for (const member of members) {
+      for (const arm of member.arms) {
+        const neighbor = arm.from
+        if (neighbor.arms.length >= 3 && !neighbor.junction && distance(node, neighbor) < 21)
+          members.add(neighbor)
+      }
+    }
+    const approaches = [...members].flatMap((n) => n.arms.filter((e) => !members.has(e.from)))
+    if (approaches.length < 2) continue
+    const major = approaches.reduce((a, b) => (a.s.lanes >= b.s.lanes ? a : b))
+    if (!approaches.some((e) => Math.abs(dot(e, major)) < 0.82)) continue
+    const junction = {
+      members,
+      approaches,
+      major,
+      features: [],
+      offset: Math.floor(Math.abs(node.x + node.z) * 0.098) % 32,
+    }
+    for (const member of members) member.junction = junction
+    junctions.push(junction)
+  }
+  return junctions
+}
+
+function mapFeatures(network, marks, groups) {
+  const roads = Map.groupBy(network.segments, (s) => s.road)
+  const features = []
+  for (const [tag, locations] of Object.entries(marks)) {
+    for (const [x, z, road, direction = 0] of locations) {
+      const p = { x, z, tag, direction }
+      let nearest = 2
+      for (const s of roads.get(road) ?? [network.closest(x, z)?.s]) {
+        if (!s) continue
+        const projection = point(s, clamp(along(s, p), 0, s.length))
+        const d = distance(projection, p)
+        if (d >= nearest) continue
+        nearest = d
+        p.s = s
+        p.position = projection
+      }
+      if (!p.s) continue
+      features.push(p)
+      if (tag === 'bump') continue
+      let best = 22
+      for (const group of groups) {
+        for (const n of group.members) {
+          if (Math.abs(x - n.x) > best || Math.abs(z - n.z) > best) continue
+          const d = distance(n, p)
+          if (d < best && n.arms.some((e) => e.s.road === p.s.road)) {
+            p.group = group
+            best = d
+          }
+        }
+      }
+      p.group?.features.push(p)
+    }
+  }
+  return features
+}
+
+function synchronize(controls) {
+  const pending = new Set(controls.filter((m) => m.type === 'light'))
+  for (const first of pending) {
+    const signals = new Set([first])
+    pending.delete(first)
+    for (const current of signals) {
+      for (const other of pending) {
+        if (
+          current.center !== other.center &&
+          distance(current, other) > 22 &&
+          distance(current.center, other.center) > 24
+        )
+          continue
+        pending.delete(other)
+        signals.add(other)
+      }
+    }
+    const sorted = [...signals].sort((a, b) => b.width - a.width)
+    const axes = sorted.map((m) => [m])
+    for (const alignment of [0.9, 0.72]) {
+      for (let i = 0; i < axes.length; i++) {
+        for (let j = axes.length - 1; j > i; j--) {
+          if (axes[i].every((a) => axes[j].every((b) => Math.abs(dot(a, b)) > alignment))) {
+            axes[i].push(...axes.splice(j, 1)[0])
+          }
+        }
+      }
+    }
+    for (const [axis, group] of axes.entries()) {
+      for (const m of group) {
+        m.axis = axis
+        m.offset = sorted[0].offset
+      }
+    }
+    for (const m of signals) m.period = Math.max(2, axes.length) * 16
+  }
+}
+
+function roadside(network, m, t) {
+  for (const side of [1, -1]) {
+    for (const margin of [0.65, 1.1, 1.65, 2.35]) {
+      const offset = (m.width + margin) * side
+      const p = point(m, t, offset)
+      if ((network.closest(p.x, p.z, null, true)?.edge ?? 0) > 0.35) return offset
+    }
+  }
+  return null
+}
+
+export function streetRules(network, marks = {}) {
+  const { nodes, routes } = streetGraph(network.segments)
+  const groups = junctions(nodes)
+  const features = mapFeatures(network, marks, groups)
+  const controls = []
+  function place(edge, center, position, type, axis, offset, crossName, paint) {
+    const { s } = edge
+    const mark = {
+      ...position,
+      s,
+      dx: edge.dx,
+      dz: edge.dz,
+      yaw: Math.atan2(edge.dx, -edge.dz),
+      width: s.width,
+      oneWay: s.oneWay,
+      road: s.road,
+      limit: s.limit,
+      type,
+      axis,
+      offset,
+      crossName,
+      paint,
+      center,
+      t: along(s, position),
+    }
+    if (type !== 'exit') {
+      mark.post = roadside(network, mark, type === 'bump' ? -9 : -1.65)
+      if (mark.post === null) return
+      if (crossName && along(edge, position) > 40 && type !== 'yield' && type !== 'bump') {
+        const candidate = roadside(network, mark, -30)
+        if (
+          candidate > 0 &&
+          !controls.some((c) => c.postLimit && distance(mark, c) < 65 && dot(mark, c) > 0.8)
+        )
+          mark.postLimit = candidate
+      }
+    }
+    controls.push(mark)
+    s.marks.push(mark)
+    return mark
+  }
+  for (const group of groups) {
+    const { approaches, major, features: local, offset } = group
+    const lights = local.some((p) => p.tag === 'traffic_signals')
+    for (const e of approaches) {
+      const other = approaches
+        .filter((a) => Math.abs(dot(e, a)) < 0.82)
+        .sort((a, b) => b.s.width - a.s.width)[0]
+      if (!other) continue
+      const incoming = !e.s.oneWay || e.s.oneWay === e.sign
+      const axis = Number(Math.abs(dot(e, major)) < 0.72)
+      const source = (tag) =>
+        local.find(
+          (p) =>
+            !p.used &&
+            p.tag === tag &&
+            (!p.direction || p.direction === e.sign) &&
+            (p.s.road === e.s.road || (p.s.name && p.s.name === e.s.name)) &&
+            Math.abs(across(e, p)) < 1.75 &&
+            along(e, p) <= e.length + 0.25,
+        )
+      const crossing = source('crossing')
+      const stop = source('stop'),
+        giveWay = source('give_way')
+      const control = incoming && (stop ? 'stop' : giveWay ? 'yield' : lights ? 'light' : null)
+      if (!control && !crossing) continue
+      const setback = other.s.width + 2.15
+      const adequate = crossing && e.length - along(e, crossing.position) >= other.s.width + 1.35
+      const pos = adequate ? crossing.position : point(e, e.length - setback)
+      if (!crossing && (stop || giveWay) && e.length - along(e, (stop || giveWay).position) > setback + 2) {
+        Object.assign(pos, point(e, along(e, (stop || giveWay).position) + 2))
+      }
+      const paint = !!crossing && distance(pos, crossing) < 5
+      if (!control && !paint) continue
+      if (crossing) crossing.used = true
+      const type = control || (incoming ? 'cross' : 'exit')
+      const mark = place(e, e.to, pos, type, axis, offset, other.s.name, paint)
+      if (mark) mark.crossStreet = other.s
+    }
+  }
+  const bySegment = Map.groupBy(routes, (e) => e.s)
+  for (const p of features) {
+    if (p.group || p.used) continue
+    const { s, position } = p
+    const type = {
+      traffic_signals: 'light',
+      crossing: 'cross',
+      bump: 'bump',
+      stop: 'stop',
+      give_way: 'yield',
+    }[p.tag]
+    if (!type) continue
+    const nearby = controls.find(
+      (c) =>
+        c.type !== 'bump' &&
+        distance(position, c) < 13 &&
+        Math.abs(dot(s, c)) > 0.86 &&
+        Math.abs(across(s, c)) < 2,
+    )
+    if (nearby && type !== 'bump') {
+      if (type === 'cross' && distance(position, nearby) < 5) nearby.paint = true
+      continue
+    }
+    const zebra =
+      type === 'light' &&
+      features.find(
+        (a) => a.tag === 'crossing' && !a.used && a.s.road === s.road && distance(position, a) < 6,
+      )
+    if (zebra) zebra.used = true
+    const pos = zebra ? zebra.position : position
+
+    let paint = type === 'bump' || type === 'cross' || !!zebra
+    for (const edge of bySegment.get(s) || []) {
+      if (p.direction && p.direction !== edge.sign) continue
+      if ((type === 'stop' || type === 'yield') && !p.direction && along(edge, pos) < edge.length / 2)
+        continue
+      if (!place(edge, pos, pos, type, 0, 25, '', paint)) continue
+      paint = false
+    }
+  }
+  for (const m of controls) {
+    if (m.type === 'bump' && m.paint) {
+      const crossing = controls.find((c) => c.type !== 'bump' && c.paint && distance(c, m) < 1)
+      if (crossing) {
+        m.raisedCrossing = true
+        crossing.raisedCrossing = true
+      }
+    }
+  }
+  synchronize(controls)
+  const cells = new Map()
+  for (const item of controls) {
+    const k = key(item.x, item.z)
+    if (!cells.has(k)) cells.set(k, [])
+    cells.get(k).push(item)
+  }
+  function nearby(p) {
+    const k = key(p.x, p.z),
+      result = []
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) result.push(...(cells.get(k + i * 1000 + j) || []))
+    return result
+  }
+  return { routes, controls, nearby }
+}
+
+export function sameCrossing(mark, other) {
+  return (
+    !!mark &&
+    !!other &&
+    (mark === other ||
+      (mark.center === other.center && Math.abs(dot(mark, other)) > 0.9 && distance(mark, other) < 1.6))
+  )
+}
+
+export function nextControl(actor, controls) {
+  let best = 55,
+    mark
+  for (const c of controls) {
+    if (c.type === 'exit' || c.dx * actor.dx + c.dz * actor.dz < 0.81) continue
+    const d = -along(c, actor)
+    if (d < 0 || d >= best || Math.abs(across(c, actor)) > c.width + 0.45) continue
+    best = d
+    mark = c
+  }
+  return { mark, distance: best }
+}
+
+export function overBump(car, controls) {
+  car.lift = car.ride || 0
+  car.pitch = car.ridePitch || 0
+  for (const m of controls) {
+    if (m.type !== 'bump' || Math.abs(across(m, car)) > m.width) continue
+    const t = along(m, car)
+    if (Math.abs(t) > 3.1) continue
+    const axle = 1.2 * (Math.sin(car.yaw) * m.dx - Math.cos(car.yaw) * m.dz)
+    const a = humpHeight(t + axle),
+      b = humpHeight(t - axle)
+    car.lift += (a + b) / 2
+    car.pitch += (a - b) / 2.4
+    break
+  }
+}
