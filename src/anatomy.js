@@ -28,6 +28,8 @@ export const regions = {
   frame: 9,
   helmet: 10,
   hand: 11,
+  layer: 12,
+  accent: 13,
 }
 
 const spread = 0.42
@@ -243,10 +245,10 @@ function sculptHand(body, side, female, sides) {
     [0.02, 0.017, 0.031, 0],
     [0.055, 0.017, 0.041, 0.002],
     [0.085, 0.015, 0.041, 0.005],
-    [0.115, 0.0125, 0.038, 0.014],
-    [0.14, 0.011, 0.034, 0.028],
-    [0.158, 0.0095, 0.029, 0.045],
-    [0.166, 0.004, 0.016, 0.054],
+    [0.112, 0.0135, 0.037, 0.022],
+    [0.13, 0.0125, 0.033, 0.045],
+    [0.139, 0.011, 0.029, 0.068],
+    [0.138, 0.005, 0.017, 0.084],
   ].map(([s, thick, wide, curl]) => ({
     center: at(s, curl),
     u: inward,
@@ -259,10 +261,10 @@ function sculptHand(body, side, female, sides) {
   body.tube(palm, sides, 0.85)
   const thumb = [
     [0.018, 0.006, 0.02, 0.012],
-    [0.045, 0.014, 0.042, 0.0125],
-    [0.075, 0.024, 0.05, 0.0105],
-    [0.1, 0.032, 0.05, 0.008],
-    [0.108, 0.034, 0.05, 0.003],
+    [0.045, 0.015, 0.038, 0.0125],
+    [0.073, 0.03, 0.041, 0.0105],
+    [0.095, 0.046, 0.037, 0.008],
+    [0.101, 0.053, 0.035, 0.003],
   ].map(([s, curl, forward, r]) => ({
     center: at(s, curl, forward),
     u: inward,
@@ -572,7 +574,7 @@ export const headwear = {
   cap: (body) => {
     sculptShell(body, {
       line: level(0.142),
-      thickness: () => 0.021,
+      thickness: (a, y) => 0.019 + 0.014 * smooth(0.15, 0.19, y),
       region: regions.hat,
       fade: 0.012,
     })
@@ -615,6 +617,106 @@ export const headwear = {
       region: regions.helmet,
       fade: 0.03,
     }),
+  beanie: (body) =>
+    sculptShell(body, {
+      line: level(0.118).map(([a, y]) => [a, y + (a ? -0.03 : 0.012)]),
+      thickness: (a, y) => 0.013 + 0.015 * smooth(0.125, 0.165, y) + 0.01 * smooth(0.17, 0.22, y),
+      region: regions.hat,
+      fade: 0.01,
+    }),
+  collar: (body) => {
+    const arc = 17
+    const ring = (wide, deep, y, dip) =>
+      Array.from({ length: arc }, (_, i) => {
+        const a = mix(0.2, Math.PI * 2 - 0.2, i / (arc - 1))
+        const front = clamp01(Math.cos(a))
+        return {
+          at: [Math.sin(a) * wide, y - dip * front, 0.013 - Math.cos(a) * deep],
+          joint: [bones.chest, bones.head, 0.12],
+          coat: [regions.layer, 0, 0, 0],
+        }
+      })
+    body.shell([ring(0.058, 0.06, 1.462, 0.012), ring(0.061, 0.063, 1.503, 0.02), ring(0.066, 0.068, 1.505, 0.022), ring(0.089, 0.088, 1.456, 0.034)], { closed: false })
+  },
+  hood: (body) => {
+    const steps = 15
+    body.tube(
+      Array.from({ length: steps }, (_, i) => {
+        const a = mix(0.75, Math.PI * 2 - 0.75, i / (steps - 1))
+        const back = clamp01(-Math.cos(a))
+        const thick = 0.016 + 0.03 * back
+        const out = [Math.sin(a), 0, -Math.cos(a)]
+        return {
+          center: [Math.sin(a) * 0.088, 1.445 + 0.018 * back, 0.016 - Math.cos(a) * (0.08 + 0.02 * back)],
+          u: out,
+          v: [0, 1, 0],
+          wide: i % (steps - 1) ? thick : 0.004,
+          deep: i % (steps - 1) ? thick * 1.25 : 0.004,
+          joint: [bones.chest, bones.head, 0.1],
+          coat: [regions.layer, 0, 0, 0],
+        }
+      }),
+      7,
+    )
+  },
+  scarf: (body) => {
+    const steps = 17
+    body.tube(
+      Array.from({ length: steps }, (_, i) => {
+        const a = (i / (steps - 1)) * Math.PI * 2
+        return {
+          center: [Math.sin(a) * 0.076, 1.482 - 0.022 * Math.cos(a), 0.012 - Math.cos(a) * 0.076],
+          u: [Math.sin(a), 0, -Math.cos(a)],
+          v: [0, 1, 0],
+          wide: 0.026,
+          deep: 0.036 + 0.006 * Math.sin(i * 2.1),
+          joint: [bones.chest, bones.head, 0.35],
+          coat: [regions.accent, 0, 0, 0],
+        }
+      }),
+      7,
+    )
+    body.tube(
+      [
+        [1.46, 0.02],
+        [1.42, 0.036],
+        [1.32, 0.038],
+        [1.2, 0.04],
+        [1.13, 0.041],
+      ].map(([y, wide]) => ({
+        center: [0.045, y, -0.108 - 0.012 * bump(y - 1.3, 0.09)],
+        u: [1, 0, 0],
+        v: [0, 0, 1],
+        wide,
+        deep: 0.011,
+        joint: [bones.chest, bones.spine, smooth(1.3, 1.1, y)],
+        coat: [regions.accent, 0, 0, 0],
+      })),
+      7,
+    )
+  },
+  coat: (body) => {
+    const around = 22,
+      rows = 7
+    body.shell(
+      Array.from({ length: rows }, (_, j) => {
+        const t = j / (rows - 1)
+        return Array.from({ length: around }, (_, i) => {
+          const a = mix(0.13 + 0.12 * t, Math.PI * 2 - 0.13 - 0.12 * t, i / (around - 1))
+          const fold = 0.006 * t * Math.sin(a * 5)
+          const wide = mix(0.182, 0.25, smooth(0, 0.6, t)) + fold,
+            deep = mix(0.135, 0.205, smooth(0, 0.6, t)) + fold
+          const x = Math.sin(a) * wide
+          return {
+            at: [x, 1.05 - 0.49 * t, 0.012 - Math.cos(a) * deep],
+            joint: [bones.pelvis, limb(bones.thigh, x), 0.85 * smooth(0.05, 0.6, t) * smooth(0, 0.09, Math.abs(x))],
+            coat: [regions.layer, 0, 0, 0.05],
+          }
+        })
+      }),
+      { closed: false },
+    )
+  },
   glasses: (body) => {
     for (const side of [-1, 1]) {
       const rim = Array.from({ length: 12 }, (_, i) => {
@@ -677,7 +779,7 @@ export function skirtGeometry() {
         joint: [
           bones.pelvis,
           limb(bones.thigh, x),
-          0.8 * smooth(0.12, 0.5, t) * smooth(0, 0.09, Math.abs(x)),
+          0.92 * smooth(0.08, 0.45, t) * smooth(0, 0.07, Math.abs(x)),
         ],
         coat: [regions.skirt, t, 0, 0.05],
       }

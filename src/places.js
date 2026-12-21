@@ -4,6 +4,8 @@ import { crossesRiver, railings, riverChannel } from './terrain.js'
 import { contains, penetration } from './impact.js'
 import { treeShape } from './trees.js'
 import { reservedSpots } from './shops.js'
+import { surveyedSector } from './sector.js'
+import { stationAt } from './stations.js'
 import { landmarkFootprints, replacedBuildings } from './landmarks.js'
 
 const sidewalkWidth = 3.35
@@ -75,6 +77,22 @@ function pathCrossing(i, j) {
   return { x, z }
 }
 
+export const metroSize = { halfLength: 2.7, halfWidth: 1.05 }
+
+function metroEntrance(network, p, station, ref) {
+  const near = network.closest(p.x, p.z, null, true)
+  if (!near) return null
+  const s = near.s
+  const offset = across(s, p)
+  const side = Math.sign(offset) || 1
+  const curb = Math.max(metroSize.halfWidth + 0.5, Math.abs(offset) - s.width)
+  const center = point(s, along(s, p), side * (s.width + curb))
+  const heading = hash(p.x, p.z) < 0.5 ? 1 : -1
+  const frame = { ...center, dx: s.dx * heading, dz: s.dz * heading }
+  const [a, b, c, d] = rectangle(frame, 0, 0, metroSize.halfLength, metroSize.halfWidth)
+  return { kind: 'wall', path: [c, d, a, b], walls: [c, d, a, b], ...frame, street: s, station, ref, yaw: Math.atan2(frame.dx, -frame.dz) }
+}
+
 const rectangle = (frame, t, o, halfLength, halfWidth) =>
   [
     [-1, -1],
@@ -99,18 +117,28 @@ export function cityPlaces(data, network, detail = null) {
     greens = spatialIndex(),
     games = spatialIndex(),
     parapets = spatialIndex()
+  const schools=[]
+  const canopies = new Set(detail?.fuel?.map(([, canopy]) => canopy)),
+    roofs = new Map(),
+    shopHouses = new Map()
   for (const [index, house] of data.buildings.entries()) {
     const [height, path] = house
     if (area(path) < 38 || path.some(([x, z]) => reserved.has(x, z))) continue
-    houses.add(path, {
+    if(detail?.institutions?.[index]?.[1]===6) schools.push({x:path[0][0],z:path[0][1]})
+    const place = {
       kind: 'building',
       path,
       closed: true,
       height: height || (detail ? (detail.levels.charCodeAt(index) - 48) * 3.2 : 0),
       house,
       landmark: detail && replacedBuildings.has(index),
+      institution: detail?.institutions?.[index],
+      finish: detail?.sector?.finishes[index],
       roof: detail && parseInt(detail.roofs.palette[parseInt(detail.roofs.data[index], 12)], 16),
-    })
+    }
+    if (canopies.has(index)) roofs.set(index, place)
+    else houses.add(path, place)
+    shopHouses.set(index, place)
   }
   if (detail)
     for (const [height, path] of landmarkFootprints)
@@ -143,6 +171,29 @@ export function cityPlaces(data, network, detail = null) {
       [p.x - margin, p.z - margin],
       [p.x + margin, p.z + margin],
     ]).some((k) => houses.at(k).some((b) => penetration(b, p, margin || 0.01)))
+  const stations = (detail?.fuel ?? []).flatMap((entry) => {
+    const station = stationAt(entry, { network, buildings: data.buildings, blocked: inBuilding })
+    const roof = roofs.get(entry[1])
+    if (!station) {
+      if (roof) houses.add(roof.path, roof)
+      return []
+    }
+    const shop = shopHouses.get(station.shopIndex)
+    if (shop) shop.landmark = true
+    return [station]
+  })
+  const onForecourt = (p, margin = 0) => stations.some((station) => station.holds(p, margin))
+  network.forecourt = onForecourt
+  const subway = spatialIndex(),
+    subwayEntrances = []
+  for (const [x, z, station, ref] of detail?.metro ?? []) {
+    const entrance = metroEntrance(network, { x, z }, station, ref)
+    if (!entrance || inBuilding(entrance, 1.1)) continue
+    subway.add(entrance.walls, entrance)
+    subwayEntrances.push(entrance)
+  }
+
+  const sector = detail?.sector && surveyedSector(detail.sector, detail.trees, { streetEdge, inBuilding, reserved })
 
   const overhang = 1
   function clearanceFromBuildings(p, reach = 5.6) {
@@ -164,6 +215,8 @@ export function cityPlaces(data, network, detail = null) {
     return (
       greens.at(key(x, z)).some((path) => contains(path, p)) &&
       !reserved.has(x, z) &&
+      !sector?.holds(p) &&
+      !onForecourt(p, margin + 1) &&
       !inBuilding(p, margin + 0.4)
     )
   }
@@ -192,6 +245,7 @@ export function cityPlaces(data, network, detail = null) {
           (overRiver && channel.distance(x, z) < 26) ||
           s.stops?.some((p) => Math.hypot(p.x - x, p.z - z) < 4.8) ||
           reserved.has(x, z) ||
+          onForecourt({ x, z }, 1) ||
           t < start + 1 ||
           t > stop - 1 ||
           streetEdge(s.x + dx * t - dz * o, s.z + dz * t + dx * o, s) < 2.2 ||
@@ -226,7 +280,8 @@ export function cityPlaces(data, network, detail = null) {
           streetEdge(spot.x, spot.z, s) < 1 ||
           s.marks?.some((m) => Math.abs(m.t - t) < 2.4) ||
           s.stops?.some((p) => distance(p, spot) < 4.8) ||
-          reserved.has(spot.x, spot.z)
+          reserved.has(spot.x, spot.z) ||
+          onForecourt(spot, 1)
         )
           continue
         if (
@@ -283,7 +338,17 @@ export function cityPlaces(data, network, detail = null) {
 
   const driveways = memo((k) =>
     entrances(k).flatMap((door) => {
-      if (door.shop || door.edge < 8.2 || door.building.height > 16 || door.seed > 0.6) return []
+      if (
+        door.building.institution ||
+        sector?.encloses(door) ||
+        door.building.landmark ||
+        onForecourt(point(door, 4), 1) ||
+        door.shop ||
+        door.edge < 8.2 ||
+        door.building.height > 16 ||
+        door.seed > 0.6
+      )
+        return []
       for (const shift of [2.9, -2.9, 4.4, -4.4]) {
         const pose = { ...point(door, 2.6, shift), dx: door.dx, dz: door.dz }
         const exit = point(pose, door.edge - 2.6)
@@ -306,6 +371,110 @@ export function cityPlaces(data, network, detail = null) {
       return []
     }),
   )
+
+  const fenceStyles = ['bars', 'bars', 'wall', 'low', 'bars', 'hedge']
+  const fenceTones = [0xf1e6d2, 0xe0c9a6, 0xd9d4cb, 0xc98f6d, 0xeee8dc, 0xb7c2b5]
+  const lotMargin = 0.13
+  const lotWidth = (seed) => 8 + (seed % 1) * 4
+  const frontage = memo((door) => {
+    const { building, s } = door
+    if (building.institution || sector?.encloses(door) || building.landmark || door.shop) return null
+    const yard = door.edge - sidewalkWidth
+    if (yard < 1.3 || yard > 14) return null
+    const side = Math.sign(across(s, door)) || 1
+    const half = door.wide / 2
+    const ends = [-1, 1].map((k) => along(s, { x: door.x - door.dz * half * k, z: door.z + door.dx * half * k }))
+    const start = Math.max(2, Math.min(...ends)),
+      stop = Math.min(s.length - 2, Math.max(...ends))
+    return stop > start ? { s, side, start, stop, yard } : null
+  })
+
+  function withoutOverlap(door, own) {
+    let { start, stop } = own
+    const k = key(door.x, door.z)
+    for (const i of [-1, 0, 1])
+      for (const j of [-1, 0, 1])
+        for (const other of entrances(k + i * 1000 + j)) {
+          const theirs = other !== door && other.s === door.s && frontage(other)
+          if (!theirs || theirs.side !== own.side) continue
+          const from = Math.max(own.start, theirs.start),
+            to = Math.min(own.stop, theirs.stop)
+          if (to <= from) continue
+          const before = own.start + own.stop - theirs.start - theirs.stop || door.x - other.x || door.z - other.z
+          if (before < 0) stop = Math.min(stop, (from + to) / 2)
+          else start = Math.max(start, (from + to) / 2)
+        }
+    return { start, stop }
+  }
+
+  function frontYard(door) {
+    const own = frontage(door)
+    if (!own) return null
+    const { s, side, yard } = own
+    const { start, stop } = withoutOverlap(door, own)
+    if (stop - start < 4) return null
+    const o = side * (s.width + sidewalkWidth + 0.12)
+    const clear = (t) => {
+      const p = point(s, t, o)
+      return !inBuilding(p, 0.3) && !onForecourt(p, 0.5) && streetEdge(p.x, p.z, s) > sidewalkWidth - 0.2 && streetEdge(p.x, p.z) > sidewalkWidth - 0.2
+    }
+    return { s, side, o, start, stop, clear, depth: Math.min(yard, 7), doorT: along(s, door) }
+  }
+  const fences = memo((k) => {
+    const pieces = [...(sector?.at(k).fences ?? [])]
+    const gates = driveways(k).map((home) => home.t)
+    for (const door of entrances(k)) {
+      const yard = frontYard(door)
+      if (!yard) continue
+      const { s, side, o, start, stop, clear, depth, doorT } = yard
+      const count = Math.max(1, Math.round((stop - start) / lotWidth(door.seed * 7)))
+      const size = (stop - start) / count
+      for (let lot = 0; lot < count; lot++) {
+        const seed = hash(door.x + lot * 3.7, door.z - lot * 1.3)
+        const from = start + lot * size,
+          to = from + size
+        const middle = Math.abs(doorT - (from + to) / 2) < size / 2 ? doorT : from + size * (0.25 + (seed * 7) % 0.5)
+        const garage = gates.find((t) => t > from - 1 && t < to + 1)
+        const openings = [[middle - 0.55, middle + 0.55, 'gate']]
+        if (garage !== undefined && Math.abs(garage - middle) > 2.2) openings.push([garage - 1.6, garage + 1.6, 'garage'])
+        openings.sort((a, b) => a[0] - b[0])
+        const style = fenceStyles[Math.floor(seed * fenceStyles.length)]
+        const tone = fenceTones[Math.floor((seed * 13) % 1 * fenceTones.length)]
+        let cursor = from + lotMargin
+        const run = (a, b) => {
+          for (let t = a; t < b - 0.3; ) {
+            let end = t
+            while (end < b && clear(end) && clear(Math.min(b, end + 1))) end = Math.min(b, end + 1)
+            if (end - t > 0.6) {
+              const p = point(s, t, o),
+                q = point(s, end, o)
+              pieces.push({ kind: style === 'wall' ? 'wall' : 'fence', fence: style, tone, seed, path: [[p.x, p.z], [q.x, q.z]] })
+            }
+            t = end + 1
+          }
+        }
+        for (const [a, b, kind] of openings) {
+          run(cursor, Math.max(cursor, a))
+          const p = point(s, Math.max(from, a), o),
+            q = point(s, Math.min(to, b), o)
+          if (clear((a + b) / 2)) pieces.push({ kind, gate: true, tone, seed, inward: [-s.dz * side, s.dx * side], path: [[p.x, p.z], [q.x, q.z]] })
+          cursor = Math.min(to, b)
+        }
+        run(cursor, to - lotMargin)
+        if (lot < count - 1 || clear(to)) {
+          const p = point(s, to, o),
+            q = point(s, to, o + side * Math.min(depth, size * 0.8))
+          if (!inBuilding(p, 0.2)) pieces.push({ kind: 'wall', fence: 'divider', tone, seed, path: [[p.x, p.z], [q.x, q.z]] })
+        }
+      }
+    }
+    return pieces
+  })
+
+  const fencesTouching = (k) =>
+    [-1, 0, 1]
+      .flatMap((i) => [-1, 0, 1].flatMap((j) => fences(k + i * 1000 + j)))
+      .filter((piece) => !piece.gate && cellsTouching(piece.path).includes(k))
 
   const playgrounds = memo((k) => games.at(k))
   for (const [x, z] of data.playgrounds) {
@@ -376,6 +545,23 @@ export function cityPlaces(data, network, detail = null) {
   }
 
   const garden = memo((k) => {
+    const wild = wildGarden(k)
+    if (!sector) return wild
+    const { trails, trees, lamps, benches, ponds, courts, pergolas, portals } = sector.at(k)
+    return {
+      ...wild,
+      trails: [...wild.trails, ...trails],
+      trees: [...wild.trees, ...trees],
+      lamps: [...wild.lamps, ...lamps],
+      benches: [...wild.benches, ...benches],
+      ponds,
+      courts,
+      pergolas,
+      portals,
+    }
+  })
+
+  const wildGarden = memo((k) => {
     const origin = cellOf(k)
     const result = {
       trails: [],
@@ -484,9 +670,13 @@ export function cityPlaces(data, network, detail = null) {
     const solids = furniture(s)
       .filter((item) => item.radius)
       .map(({ kind, x, z, radius }) => ({ kind, x, z, radius }))
+    for (const { x, z } of s.streetSigns ?? []) solids.push({ kind: 'post', x, z, radius: 0.06 })
     for (const m of s.marks ?? []) {
       if (m.type === 'exit') continue
       solids.push({ kind: 'post', ...point(m, m.type === 'bump' ? -9 : -1.65, m.post), radius: 0.09 })
+      for(const p of m.pedestrians??[]) if(!p.shared)solids.push({kind:'post',x:p.x,z:p.z,radius:.065})
+      if (m.repeater)
+        solids.push({ kind: 'post', ...point(m, m.repeater.t, m.repeater.offset), radius: 0.09 })
       if (m.postLimit) solids.push({ kind: 'post', ...point(m, -30, m.postLimit), radius: 0.06 })
     }
     for (const stop of s.stops ?? [])
@@ -509,6 +699,10 @@ export function cityPlaces(data, network, detail = null) {
     })[plaza.kind]
 
   const signOf = memo((door) => {
+    if (door.building.institution) {
+      const [name, kind] = door.building.institution
+      return { name, kind }
+    }
     let best
     for (const k of cellsTouching([
       [door.x - 26, door.z - 26],
@@ -522,6 +716,10 @@ export function cityPlaces(data, network, detail = null) {
     return best?.sign ?? null
   })
 
+  const stationSolids = spatialIndex()
+  for (const { solids } of stations)
+    for (const solid of solids) stationSolids.add(solid.path ?? [[solid.x, solid.z]], solid)
+
   const cellSolids = memo((k) => {
     const { trees, lamps, plazas, games: yards } = garden(k)
     const onStreets = (network.cells.get(k) ?? [])
@@ -530,12 +728,16 @@ export function cityPlaces(data, network, detail = null) {
     return [
       ...houses.at(k),
       ...parapets.at(k),
+      ...subway.at(k),
+      ...fencesTouching(k),
       ...artworks.at(k),
       ...onStreets,
       ...reserved.fronts.filter((front) => cellsTouching(front.path).includes(k)),
       ...trees.map(({ x, z, radius }) => ({ kind: 'tree', x, z, radius })),
       ...lamps.map(({ x, z }) => ({ kind: 'lamp', x, z, radius: 0.09 })),
       ...plazas.flatMap(plazaSolids),
+      ...(sector?.solids(k) ?? []),
+      ...stationSolids.at(k),
       ...yards,
     ]
   })
@@ -589,17 +791,22 @@ export function cityPlaces(data, network, detail = null) {
     })
   return {
     channel,
-    reserved,
+    reserved, schools, shops:detail?.shops,
     vegetation,
     signOf,
     furniture,
+    stations,
     entrance,
     entrances,
     driveways,
     garden,
     parapets: (k) => parapets.at(k).filter((wall) => key(...wall.path[0]) === k),
+    metro: subwayEntrances,
+    fences,
     solidsNear,
     propsNear: (p, reach) => near(p, reach, props),
+    portals: sector?.portals ?? [],
+    parkEntrance: sector?.entrance,
     houseOf: (k) => ownHouses(k),
     isInside: (p) => inBuilding(p),
     isBlocked: (p, radius) => solidsNear(p, radius).some((solid) => penetration(solid, p, radius)),

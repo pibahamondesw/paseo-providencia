@@ -1,25 +1,14 @@
+import relief from './relief.json' with {type:'json'}
 import { elevation } from './terrain.js'
 import * as T from 'three'
 import { clamp, lerp, randomSource } from './drive.js'
 
-function mountains(radius, scale, seed, base, snow) {
+function mountains(radius, profile, seed, base, snowLine) {
   const random = randomSource(seed)
-  const count = 384
+  const count = profile.length
   const positions = [],
     colors = []
   const rows = []
-  const profile = Array.from({ length: count }, (_, i) => {
-    const a = (i * 2 * Math.PI) / count
-    return (
-      scale *
-      (0.135 +
-        0.046 * Math.sin(a * 8) +
-        0.028 * Math.cos(a * 19) +
-        0.014 * Math.sin(a * 45) +
-        0.03 * random() +
-        0.05 * Math.sin(a))
-    )
-  })
   const face = (p, q, r) => {
     const light = q
       .clone()
@@ -27,7 +16,7 @@ function mountains(radius, scale, seed, base, snow) {
       .cross(r.clone().sub(p))
       .normalize()
       .dot(new T.Vector3(0.75, 0.5, -0.3))
-    const color = new T.Color(snow && p.y / radius > 0.184 + random() * 0.033 ? 0xfffaf5 : base)
+    const color = new T.Color(p.altitude > snowLine + random() * 370 ? 0xfffaf5 : base)
     color.lerp(new T.Color(0xffe2c7), Math.max(0, light) * 0.47)
     color.lerp(new T.Color(0x616da1), Math.max(0, -light) * 0.48)
     for (const v of [p, q, r]) {
@@ -37,10 +26,13 @@ function mountains(radius, scale, seed, base, snow) {
     }
   }
   for (let j = 0; j < 10; j++) {
-    const row = profile.map((height, i) => {
-      const a = ((i + random() * 0.7) * 2 * Math.PI) / count
+    const row = profile.map(([altitude,range], i) => {
+      const a = ((i + (j?random()*.6:0)) * 2 * Math.PI) / count
       const r = radius * (1 - j * 0.037 + random() * 0.05 + 0.05 * Math.sin(i * 0.74))
-      return new T.Vector3(r * Math.sin(a), radius * lerp(height, -0.065, j / 9), -r * Math.cos(a))
+      const h=lerp((altitude-617)/range*1.26,-.043,j/9)
+      const vertex=new T.Vector3(r*Math.sin(a),r*h,-r*Math.cos(a))
+      vertex.altitude=lerp(altitude,500,j/9)
+      return vertex
     })
     rows.push(row)
     if (!j) continue
@@ -205,7 +197,15 @@ export function landscape(scene) {
     }),
   )
   sky.renderOrder = -1
-  sky.add(mountains(2600, 1.2, 33, 0x9eacce, true), mountains(1530, 0.64, 15, 0x8394b3, false))
+  let season
+  function setSeason(value){
+    if(season===value)return
+    season=value
+    for(const mesh of sky.children){mesh.geometry.dispose();mesh.material.dispose()}
+    sky.clear()
+    const snowLine=[0,4350,3350,2140,2960][value]
+    sky.add(mountains(2600,relief[1],33,0x8892af,snowLine),mountains(1530,relief[0],15,0x6e7a92,snowLine))
+  }
   scene.add(sky)
   scene.fog = new T.FogExp2(0xffead3, 0.0068)
   const sun = new T.DirectionalLight(0xffebc9, 2.35)
@@ -230,7 +230,8 @@ export function landscape(scene) {
   const bearing = new T.Vector3()
   const { uniforms } = sky.material
   return ({ x, z, dx, dz }, weather) => {
-    const { sun: at, clouds, rain, dark, daylight } = weather
+    setSeason(weather.currentSeason??1)
+    const { sun: at, clouds, rain, dark, daylight,smog=0 } = weather
     readMood(at.y, mood)
     const grey = clouds * 0.75 * (0.25 + 0.75 * daylight)
     for (const tone of Object.keys(overcast)) mood[tone].lerp(overcast[tone], grey * daylight)
@@ -240,13 +241,19 @@ export function landscape(scene) {
     uniforms.rain.value = rain
     uniforms.wind.value = weather.wind
     scene.fog.color.copy(mood.fog)
-    scene.fog.density = 0.0062 + dark * 0.0022 + rain * 0.0042
+    scene.fog.density = 0.0056+smog*.0025 + dark * 0.0022 + rain * 0.0042
     sun.color.copy(mood.sun)
     sun.intensity = mood.power * (1 - clouds * 0.72)
     ambient.color.copy(mood.sky)
     ambient.groundColor.copy(mood.ground)
     ambient.intensity = mood.fill * (1 + clouds * 0.12 * daylight)
-    for (const ridge of sky.children) ridge.material.color.copy(mood.ridge)
+    for (const ridge of sky.children){
+      ridge.material.color.copy(mood.ridge)
+      ridge.material.transparent=true
+      ridge.material.opacity=Math.max(.045,1-smog-rain*.89)
+      ridge.material.depthWrite=false
+      ridge.renderOrder=ridge===sky.children[0]?-3:-2
+    }
     beams.intensity = dark * 400
     const y = elevation(x, z)
     beams.position.set(x + dx * 1.96, y + 0.87, z + dz * 1.96)

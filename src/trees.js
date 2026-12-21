@@ -72,6 +72,17 @@ function palm(batch, x, z, { height, crown, girth, seed }) {
   }
 }
 
+function colors(batch,kind,seed){
+  if(kind==='quillay')return foliage[kind]
+  switch(batch.season){
+    case 1:return kind==='jacaranda'||kind==='acacia'?[0x718438,0x97a246,0xbabc5c]:foliage[kind]
+    case 2:return seed%1>.45?[0x91432a,0xc76323,0xe89234]:[0xaa6b23,0xd89e31,0xf1bf56]
+    case 3:return [0x4f5c43,0x687355,0x7a815b]
+    case 4:return seed%1<.17?[0xa26074,0xe492a7,0xffc5d6]:foliage[kind]
+    default:return foliage[kind]
+  }
+}
+
 function poplar(batch, x, z, shape, random) {
   const { height, crown, girth } = shape
   const [light, dark] = bark.poplar
@@ -82,7 +93,7 @@ function poplar(batch, x, z, shape, random) {
       height * 0.52 + i * crown * 1.05,
       z,
       crown * (1 - i * 0.17),
-      foliage.poplar[Math.min(2, i)],
+      colors(batch,shape.kind,shape.seed)[Math.min(2, i)],
       random,
     )
 }
@@ -104,7 +115,16 @@ function broadleaf(batch, x, z, shape, random) {
     const tip = [x + Math.cos(a) * spread, height + crown * 0.1, z + Math.sin(a) * spread]
     limb(batch, fork, tip, girth * 0.62, girth * 0.28, i % 2 ? dark : tone, 4)
   }
-  const palette = foliage[kind]
+  const palette = colors(batch,kind,seed)
+  if(batch.season===3&&kind!=='quillay'&&seed%1<.72){
+    for(let i=0;i<7;i++){
+      const a=angle+i*2.4
+      const start=[x+Math.cos(a)*spread*.33,height*.76,z+Math.sin(a)*spread*.33]
+      limb(batch,fork,start,girth*.42,girth*.3,dark,4)
+      limb(batch,start,[x+Math.cos(a)*spread*1.5,height+crown*.8,z+Math.sin(a)*spread*1.5],girth*.32,.012,tone,4)
+    }
+    return
+  }
   const flat = kind === 'acacia' ? 0.5 : 1
   batch.leaves(x, height + crown * 0.15, z, crown * 0.95, palette[0], random)
   for (let i = 0; i < 4; i++) {
@@ -122,6 +142,13 @@ function broadleaf(batch, x, z, shape, random) {
 }
 
 export function drawTree(batch, { x, z, shape, onGrass }, random) {
+  if(batch.season===2&&shape.kind!=='palm'&&shape.kind!=='quillay'){
+    for(let i=0;i<16;i++){
+      const a=i*2.4+shape.seed,r=.5+i*.094
+      const u=x+Math.cos(a)*r,v=z+Math.sin(a)*r,h=(onGrass?.113:pavement)+.009
+      batch.face([u,h,v],[u+.07,h,v+.11],[u+.14,h,v-.06],null,colors(batch,shape.kind,shape.seed)[i%3],1,1,true)
+    }
+  }
   if (!onGrass) batch.block(x, pavement, z, 1.15, 0.05, 1.15, 0x7d6b52)
   if (shape.kind === 'palm') palm(batch, x, z, shape)
   else if (shape.kind === 'poplar') poplar(batch, x, z, shape, random)

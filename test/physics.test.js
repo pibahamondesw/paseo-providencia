@@ -185,8 +185,23 @@ test('El tránsito rodea un auto accidentado en vez de quedarse detrás', () => 
   world.incidents.push(wreck)
   const driver = vehicle(70)
   world.cars.push(driver)
-  for (let i = 0; i < 500; i++) world.update(0.05)
+  const indicators = []
+  for (let i = 0; i < 500; i++) {
+    world.update(0.05)
+    if (driver.signal && driver.signal !== indicators.at(-1)?.side)
+      indicators.push({ side: driver.signal, lane: driver.lane, z: driver.z })
+  }
   assert.ok(driver.edge === undefined || driver.z < wreck.z - 8)
+  assert.deepEqual(
+    indicators.map(({ side, lane }) => [side, lane]),
+    [
+      [-1, 0],
+      [1, 1],
+    ],
+  )
+  assert.ok(indicators[0].z > wreck.z + 12)
+  assert.ok(indicators[1].z > wreck.z - 4.5)
+  assert.equal(driver.signal, 0)
 })
 
 test('Los autos salen de los estacionamientos sin chocar y se suman al tránsito', () => {

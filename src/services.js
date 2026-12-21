@@ -440,6 +440,9 @@ export function dispatch(
     solved() {
       solved++
     },
+    get completed() {
+      return solved
+    },
     end() {
       world.guests.length = 0
       car.spraying = false

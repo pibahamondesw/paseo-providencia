@@ -1,73 +1,81 @@
-import { slope } from './terrain.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
-export function mirrors(scene, vehicle) {
-  const rear = new T.PerspectiveCamera(43, 3.2, 0.12, 3800)
-  const target = new T.WebGLRenderTarget(1024, 320)
-  const frame = new T.MeshStandardMaterial({ color: 0x24232a, roughness: 0.42 })
-  const rim = new T.MeshBasicMaterial({ color: 0xb5b5b0 })
-  function mirror(group, side) {
-    const w = side ? 0.19 : 0.27,
-      h = side ? 0.135 : 0.075
-    const shell = (width, height, depth, r, mat, x, y, z) => {
-      const m = new T.Mesh(new RoundedBoxGeometry(width, height, depth, 3, r), mat)
-      m.position.set(x, y, z)
-      group.add(m)
-    }
-    shell(w + 0.024, h + 0.024, 0.037, 0.019, frame, 0, 0, -0.021)
-    shell(w + 0.007, h + 0.007, 0.012, 0.006, rim, 0, 0, -0.006)
-    const shape = new T.Shape()
-    const r = side ? 0.034 : 0.011
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2
-      shape.absarc(
-        (i === 0 || i === 3 ? 1 : -1) * (w / 2 - r),
-        (i < 2 ? 1 : -1) * (h / 2 - r),
-        r,
-        a,
-        a + Math.PI / 2,
-      )
-    }
-    const geo = new T.ShapeGeometry(shape)
-    const { uv, position } = geo.attributes
-    const span = side ? 0.32 : 0.445
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(
-        i,
-        0.5 - side * 0.282 - (position.getX(i) / w) * span,
-        0.5 + (position.getY(i) / w) * span * 3.2,
-      )
-    }
-    geo.translate(0, 0, 0.002)
-    group.add(
-      new T.Mesh(geo, new T.MeshBasicMaterial({ map: target.texture, toneMapped: false, fog: false })),
-    )
+const refresh = 1000 / 48
+const layout = {
+  center: { size: [0.33, 0.088], radius: 0.018, eye: [0, 1.34, 0.8], fov: 31, down: 0.16, out: 0, pixels: [900, 240] },
+  left: { size: [0.235, 0.165], radius: 0.036, eye: [-1, 1.14, -0.66], fov: 38, down: 0.19, out: -0.13, pixels: [512, 360] },
+  right: { size: [0.235, 0.165], radius: 0.036, eye: [1, 1.14, -0.66], fov: 38, down: 0.19, out: 0.13, pixels: [512, 360] },
+}
+
+function roundedPane([w, h], r) {
+  const shape = new T.Shape()
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2
+    shape.absarc((i === 0 || i === 3 ? 1 : -1) * (w / 2 - r), (i < 2 ? 1 : -1) * (h / 2 - r), r, a, a + Math.PI / 2)
   }
-  mirror(vehicle.mirrors.center, 0)
-  mirror(vehicle.mirrors.left, -1)
-  mirror(vehicle.mirrors.right, 1)
-  let last = -Infinity
+  const pane = new T.ShapeGeometry(shape, 8)
+  const { uv, position } = pane.attributes
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 - position.getX(i) / w, 0.5 + position.getY(i) / h)
+  return pane.translate(0, 0, 0.002)
+}
+
+export function mirrors(scene, vehicle) {
+  const shellFinish = new T.MeshStandardMaterial({ color: 0x1d1e22, roughness: 0.5 })
+  const rimFinish = new T.MeshStandardMaterial({ color: 0xc9cbcc, roughness: 0.25, metalness: 0.6 })
+  const views = Object.entries(layout).map(([name, { size, radius, eye, fov, down, out, pixels }]) => {
+    const [w, h] = size
+    const target = new T.WebGLRenderTarget(...pixels, { samples: 4 })
+    const holder = vehicle.mirrors[name]
+    const housing = (width, height, depth, r, material, z) => {
+      const part = new T.Mesh(new RoundedBoxGeometry(width, height, depth, 4, r), material)
+      part.position.z = z
+      holder.add(part)
+    }
+    housing(w + 0.02, h + 0.02, 0.036, 0.017, name === 'center' ? shellFinish : rimFinish, -0.021)
+    housing(w + 0.006, h + 0.006, 0.012, 0.006, shellFinish, -0.006)
+    holder.add(
+      new T.Mesh(
+        roundedPane(size, radius),
+        new T.MeshBasicMaterial({ map: target.texture, color: 0xe9eef2, toneMapped: false, fog: false }),
+      ),
+    )
+    const camera = new T.PerspectiveCamera(fov, w / h, 0.06, 3800)
+    const aim = new T.Quaternion().setFromEuler(new T.Euler(-down, Math.PI + out, 0, 'YXZ'))
+    return { target, camera, aim, eye: new T.Vector3(...eye) }
+  })
+  let last = -Infinity,
+    turn = 0
+  function capture(renderer, { target, camera, aim, eye }, car) {
+    const { group, shell, cabin } = vehicle
+    const ownBody = !car.service
+    camera.position.copy(eye)
+    camera.position.y += car.rig?.seat ?? 0
+    group.updateMatrixWorld()
+    group.localToWorld(camera.position)
+    camera.quaternion.copy(group.quaternion).multiply(aim)
+    const shown = { shell: shell.visible, cabin: cabin.visible, group: group.visible }
+    group.visible = ownBody
+    shell.visible = ownBody
+    cabin.visible = false
+    const shadows = renderer.shadowMap.autoUpdate
+    renderer.shadowMap.autoUpdate = false
+    renderer.setRenderTarget(target)
+    renderer.render(scene, camera)
+    renderer.setRenderTarget(null)
+    renderer.shadowMap.autoUpdate = shadows
+    shell.visible = shown.shell
+    cabin.visible = shown.cabin
+    group.visible = shown.group
+  }
   return (renderer, car, active, now) => {
     if (!active) {
       last = -Infinity
       return
     }
-    if (now - last < 1000 / 24) return
+    if (last === -Infinity) for (const view of views) capture(renderer, view, car)
+    else if (now - last >= refresh) capture(renderer, views[turn++ % views.length], car)
+    else return
     last = now
-    rear.position.set(
-      car.x - Math.sin(car.yaw) * (car.body?.length ?? 1.82),
-      1.39 + (car.rig?.seat ?? 0) + vehicle.group.position.y - 1.82 * slope(car, car.yaw),
-      car.z + Math.cos(car.yaw) * (car.body?.length ?? 1.82),
-    )
-    rear.rotation.set(-0.065 - slope(car, car.yaw), Math.PI - car.yaw, 0, 'YXZ')
-    vehicle.group.visible = false
-    const shadows = renderer.shadowMap.autoUpdate
-    renderer.shadowMap.autoUpdate = false
-    renderer.setRenderTarget(target)
-    renderer.render(scene, rear)
-    renderer.setRenderTarget(null)
-    renderer.shadowMap.autoUpdate = shadows
-    vehicle.group.visible = true
   }
 }

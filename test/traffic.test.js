@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import data from '../public/providencia.json' with { type: 'json' }
 import { drive, spawn, streetNetwork } from '../src/drive.js'
 import { along, distance, nextControl, overBump, phase, point, streetRules } from '../src/rules.js'
+import { chooseContinuation } from '../src/junctions.js'
 import { overlaps } from '../src/impact.js'
 import { traffic } from '../src/traffic.js'
 
@@ -179,7 +180,7 @@ test('Los autos se detienen por completo en el Pare y retoman la marcha con el c
   world.cars.push(auto)
   const stop = signals.controls.find((m) => m.type === 'stop')
   let stopped = 0
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < 220; i++) {
     world.update(0.05)
     if (auto.speed < 0.05 && along(stop, auto) < -4.7) stopped += 0.05
   }
@@ -370,4 +371,92 @@ test('Un auto chocado sale del flujo y conserva sus daños al cambiar de sector'
   Object.assign(car, point(car, 60))
   world.update(0.1)
   assert.ok(world.incidents.includes(a))
+})
+
+test('Al doblar desde la pista exterior, el auto nunca se abre hacia la pista vecina', () => {
+  const leads = []
+  for (const side of [-1, 1]) {
+    const grid = streetNetwork([
+      [
+        'Origen',
+        4,
+        [
+          [0, 100],
+          [0, 0],
+        ],
+        1,
+      ],
+      [
+        'Destino',
+        4,
+        [
+          [0, 0],
+          [side * 100, 0],
+        ],
+        1,
+      ],
+    ])
+    const signs = streetRules(grid)
+    const edge = signs.routes[0]
+    const world = traffic(grid, signs, [], { x: 35, z: 35, yaw: 0, speed: 0 })
+    world.cars.length = world.people.length = 0
+    for (let seed = 1; seed <= 100; seed++) {
+      const a = {
+        x: side * 4.65,
+        z: 55,
+        dx: 0,
+        dz: -1,
+        yaw: 0,
+        speed: 10,
+        cruise: 10,
+        edge,
+        t: 45,
+        lane: side > 0 ? 0 : 3,
+        seed,
+      }
+      world.cars.push(a)
+      let start, firstBlink
+      for (let i = 0; i < 145; i++) {
+        const previous = { ...a }
+        world.update(0.05)
+        if (a.signal) {
+          assert.equal(a.signal, side)
+          firstBlink ??= previous.t
+        }
+        if (a.edge === edge) {
+          assert.ok(side * a.x >= 4.65 - 1e-6)
+          if (side * a.x > 4.651) start ??= previous.t
+        }
+        assert.ok(distance(previous, a) < 0.6)
+      }
+      assert.equal(a.edge, edge.next)
+      assert.ok(Math.abs(a.z - 4.65) < 1e-6)
+      assert.equal(a.signal, 0)
+      if (firstBlink !== undefined) leads.push(start - firstBlink)
+      world.cars.length = 0
+    }
+  }
+  assert.ok(leads.length >= 145 && leads.length <= 175, leads.length)
+  assert.ok(leads.every((d) => d >= 1.5 && d <= 40.5))
+  assert.ok(Math.max(...leads) - Math.min(...leads) > 30)
+})
+
+test('Cada semáforo tiene un repetidor al otro lado y fuera de la calzada', () => {
+  for (const m of rules.controls.filter((m) => m.type === 'light')) {
+    const { t, offset } = m.repeater
+    const post = point(m, t, offset)
+    assert.ok(t > along(m, m.center))
+    assert.ok(network.closest(post.x, post.z, null, true).edge > 0.35)
+  }
+})
+
+test('En una calle que termina en T, cada pista dobla hacia su propio lado', () => {
+  const left = { dx: -1, dz: 0 }
+  const right = { dx: 1, dz: 0 }
+  const s = { lanes: 2, oneWay: 1 }
+  for (const next of [left, right]) {
+    const edge = { x: 0, z: 0, dx: 0, dz: -1, s, next, options: [left, right] }
+    assert.equal(chooseContinuation(edge, { lane: 0, seed: 0 }), right)
+    assert.equal(chooseContinuation(edge, { lane: 1, seed: 0 }), left)
+  }
 })

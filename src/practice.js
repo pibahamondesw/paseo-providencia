@@ -1,4 +1,5 @@
 import { across, along, distance, phase, sameCrossing } from './rules.js'
+import { angle } from './drive.js'
 import { damage } from './impact.js'
 
 export const levels = [
@@ -7,6 +8,8 @@ export const levels = [
   { points: 24000, name: 'En alerta', challenge: 'Motos y ciclistas imprudentes' },
   { points: 56000, name: 'Zona de parques', challenge: 'Niños que persiguen pelotas' },
   { points: 120000, name: 'Hora punta', challenge: 'Tránsito denso e imprevistos frecuentes' },
+  { points: 248000, name: 'Vida urbana', challenge: 'Palomas y peatones entre las pistas' },
+  { points: 504000, name:'Tránsito impredecible',challenge:'Conductores imprudentes, cruces bloqueados y puertas abiertas' },
 ]
 
 export const stopLine = (m) => (m.type === 'bump' ? 3 : 4.55)
@@ -23,6 +26,8 @@ function priorityTraffic(m, cars) {
 }
 
 const solidNames = {
+  door:'Choque con puerta abierta',
+  barrier:'Choque en zona de obras',
   building: 'Choque contra un edificio',
   tree: 'Choque contra un árbol',
   wall: 'Choque contra el muro',
@@ -39,6 +44,7 @@ function describeContact(actor) {
 }
 
 const freeDamageLimit = 60
+const clearOfCrossing = 2.6
 
 export function practice(car, saved = {}, free = false) {
   const encounters = new Map()
@@ -67,7 +73,9 @@ export function practice(car, saved = {}, free = false) {
   function score(label, value, ok = true, accident = false) {
     if (free || (!ok && !accident && (!enforced || car.siren))) return
     const delta = 100 * (ok ? value : -3 * value)
-    state.points += delta
+    if(state.exam){
+      if(!ok)state.exam.errors.push({label,loss:value*3,street:car.street})
+    }else state.points += delta
     if (ok) state.correct++
     else {
       state.mistakes++
@@ -92,12 +100,18 @@ export function practice(car, saved = {}, free = false) {
   function hit(contact) {
     if (!contact) return
     const { actor } = contact
+    if (actor.pigeon) {
+      if (!contacts.has(actor)) score('Contacto con palomas', 2, false, true)
+      contacts.set(actor, time)
+      return
+    }
     if (actor === 'curb' && car.siren) return
     if (!contacts.has(actor)) {
       const previousDamage = car.damage
       damage(car, contact)
       if (free) car.damage = Math.max(previousDamage, Math.min(freeDamageLimit, car.damage))
       if (actor !== 'curb') actor.judged = true
+      if (actor.walk || actor.bike) for (const e of encounters.values()) e.spared = false
       state.impact++
       score(describeContact(actor), actor === 'curb' ? 1 : actor.prop ? 2 : 10, false, true)
     }
@@ -154,25 +168,70 @@ export function practice(car, saved = {}, free = false) {
         ok,
       )
     }
-    if (e.seen && (occupied || light !== 'red'))
-      score(occupied ? 'Cruce ocupado' : 'Paso peatonal respetado', 10, !occupied)
+    e.spared = e.seen && light !== 'red'
+  }
+  function rewardSparedPedestrians() {
+    for (const [m, e] of encounters) {
+      if (!e.spared || along(m, car) < clearOfCrossing) continue
+      e.spared = false
+      score('Paso peatonal respetado', 10)
+    }
   }
   function checkHazard(a) {
     if (a.judged || a.incident || a.leaving) return
     const m = a.mark
-    const ahead = along(car, a)
-    const t = along(m, car)
     const alignment = m.dx * car.dx + m.dz * car.dz
     if (Math.abs(alignment) < 0.75 || Math.abs(across(m, car)) > m.width) return
-    if (ahead > 0 && Math.abs(t) > 2.3) {
+    const passed = along(m, car) * Math.sign(alignment)
+    if (passed < 0 && passed > -45 && a.crossing) {
+      a.met = true
       if (car.speed < 1.5) a.waited = true
-      if (a.waited && a.offset * a.side > m.width - 0.1) {
-        score(a.bike ? 'Preferencia al ciclista' : 'Cediste el paso', 10)
-        a.judged = true
-      }
-    } else if (car.speed > 0.1 && Math.abs(t) <= 2.3 && a.crossing && Math.abs(a.offset) < m.width) {
-      a.judged = true
     }
+    const crossed = a.offset * a.side > m.width - 0.1
+    if (!a.met || (passed < clearOfCrossing && !(crossed && passed < 0))) return
+    a.judged = true
+    if (a.waited) score(a.bike ? 'Preferencia al ciclista' : 'Cediste el paso', 10)
+    else score(a.bike ? 'Esquivaste al ciclista' : 'Esquivaste al peatón', 10)
+  }
+  let approach
+  function checkSignal(prev) {
+    const s = car.segment
+    if (!s || car.speed < 0 || car.onSidewalk || car.wrongWay || contacts.size || free || car.siren) {
+      approach = null
+      return
+    }
+    if (approach && distance(approach, prev) > 1) approach = null
+    const direction = Math.cos(car.yaw - s.yaw) >= 0 ? 1 : -1
+    const heading = s.yaw + (direction < 0 ? Math.PI : 0)
+    const deviation = Math.abs(angle(car.yaw - heading))
+    if (approach) {
+      approach.x = car.x
+      approach.z = car.z
+    }
+    if (deviation > 0.28) return
+    const position = (s.width + direction * across(s, car)) / s.laneWidth
+    const lane = Math.floor(position)
+    if (lane < 0 || lane >= s.lanes) return
+    const now = { x: car.x, z: car.z, s, heading, lane, signal: car.signal }
+    if (!approach || !car.speed) {
+      approach = now
+      return
+    }
+    const turn = angle(heading - approach.heading)
+    const sameRoad = s.road === approach.s.road || (s.name && s.name === approach.s.name)
+    if (!sameRoad || s.lanes !== approach.s.lanes || Math.abs(turn) > 0.5) {
+      if (!sameRoad && Math.abs(turn) > 0.5 && approach.signal !== Math.sign(turn))
+        score('Viraje sin señalizar', 1, false)
+      approach = now
+      return
+    }
+    if (lane !== approach.lane) {
+      if (Math.abs(position - approach.lane - 0.5) < 0.65) return
+      const sameDirection = s.oneWay || Math.min(lane, approach.lane) >= s.lanes / 2
+      if (sameDirection && approach.signal !== Math.sign(lane - approach.lane))
+        score('Cambio de pista sin señalizar', 1, false)
+      approach = now
+    } else if (deviation < 0.08) approach = now
   }
   function update(prev, world, dt) {
     time += dt
@@ -184,8 +243,10 @@ export function practice(car, saved = {}, free = false) {
     state.policeNearby = !!nearbyPolice
     enforced = !world.night || state.policeNearby
     for (const [actor, last] of contacts) if (time - last > 1.1) contacts.delete(actor)
+    checkSignal(prev)
     for (const m of encounters.keys()) if (distance(m, car) > 45) encounters.delete(m)
     for (const m of world.controls) checkMark(m, prev, world, dt)
+    rewardSparedPedestrians()
     for (const a of world.hazards) checkHazard(a)
     const kmh = Math.round(Math.abs(car.speed) * 3.6)
     const police = world.patrol

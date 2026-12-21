@@ -1,8 +1,9 @@
 import { pavement } from './terrain.js'
-import { clamp, lerp, randomSource } from './drive.js'
-import { across, along, cycleTime, distance, phase, point } from './rules.js'
+import { clamp, key, lerp, randomSource, tile } from './drive.js'
+import { across, along, cycleTime, distance, pedestrianPhase, point } from './rules.js'
 import { waitToCross, walker } from './people.js'
 import { sidewalkNetwork } from './sidewalks.js'
+import { metroSize } from './places.js'
 
 const lawn = 0.11
 const toPoint = ([x, z]) => ({ x, z })
@@ -82,7 +83,7 @@ function crossingPerson(walkways, sidewalk, crossing, seed, time) {
   person.dx = Math.sin(person.yaw)
   person.dz = -Math.cos(person.yaw)
   const remaining = (31 - cycleTime(m, time)) * person.speed
-  if (m.type === 'light' && phase(m, time) === 'red' && remaining > 0 && remaining < 2 * span) {
+  if (m.type === 'light' && pedestrianPhase(m, time) !== 'red' && remaining > 0 && remaining < 2 * span) {
     person.crossing = true
     person.velocity = person.speed
     person.offset = side * (span - remaining)
@@ -100,8 +101,8 @@ const groups = [
     { female: false, age: 'adult' },
     { child: true, holding: -1, behind: -0.1, o: 0.14 },
   ],
-  [{ female: true, age: 'teen' }, { age: 'teen' }, { age: 'teen', behind: 0.95, o: 0.1 }],
-  [{ female: false }, { female: false }],
+  [{ friend: true, female: true, age: 'teen' }, { age: 'teen' }, { age: 'teen', behind: 0.95, o: 0.1 }],
+  [{ friend: true, female: false }, { female: false }],
   [
     { stroller: 0x44607c, female: true, age: 'adult' },
     { female: false, age: 'adult' },
@@ -115,7 +116,7 @@ const groups = [
     { child: true, holding: -1 },
     { child: true, behind: 1.15, o: 0.2 },
   ],
-  [{ female: true }, { female: true }],
+  [{ friend: true, female: true }, { female: true }],
 ]
 
 function strollingGroup(walkways, sidewalk, random, enlist) {
@@ -124,9 +125,10 @@ function strollingGroup(walkways, sidewalk, random, enlist) {
     at = random()
   const pace = traits.some((m) => m.senior) ? 0.72 : traits.some((m) => m.child) ? 0.95 : 1 + (seed % 1) * 0.3
   const group = { pace, members: [] }
+  const friends = traits[0].friend && group
   const { s, side, length } = sidewalk
   const direction = seed % 2 < 1 ? -1 : 1
-  traits.forEach(({ behind = 0, o, ...trait }, i) => {
+  traits.forEach(({ behind = 0, o, friend, ...trait }, i) => {
     enlist(`group:${s.x},${s.z},${s.u},${s.v}:${side}:${i}`, () => {
       const person = walker(sidewalk.path, {
         walkways,
@@ -137,6 +139,7 @@ function strollingGroup(walkways, sidewalk, random, enlist) {
         keepRight: o ?? (i ? 0.43 : -0.13),
         ground: pavement,
         group,
+        friends,
         talking: i === 1 && !trait.child && !trait.holding,
         travelled: clamp(lerp(0.15, 0.85, at) * length - behind * direction, 0, length),
         ...trait,
@@ -150,11 +153,12 @@ function strollingGroup(walkways, sidewalk, random, enlist) {
 
 function chattingFriends(id, center, seed, ground, enlist) {
   const count = 2 + (Math.floor(seed * 10) % 2)
+  const friends = { members: [] }
   for (let i = 0; i < count; i++) {
     const a = seed * 6 + (i * Math.PI * 2) / count
     const yaw = a + Math.PI
-    enlist(`chat:${id}:${i}`, () =>
-      walker([{ x: center.x + Math.sin(a) * 0.62, z: center.z - Math.cos(a) * 0.62 }], {
+    enlist(`chat:${id}:${i}`, () => {
+      const person = walker([{ x: center.x + Math.sin(a) * 0.62, z: center.z - Math.cos(a) * 0.62 }], {
         seed: seed * 100 + i * 9.7,
         yaw,
         homeYaw: yaw,
@@ -162,8 +166,11 @@ function chattingFriends(id, center, seed, ground, enlist) {
         idle: true,
         talking: true,
         activity: null,
-      }),
-    )
+        friends,
+      })
+      friends.members.push(person)
+      return person
+    })
   }
 }
 
@@ -272,6 +279,34 @@ function parkPeople(places, k, enlist) {
   }
 }
 
+const rushPeaks = [8, 18.5]
+
+export function metroRiders(hour = 12) {
+  if (hour < 6 || hour >= 23) return 0
+  const peak = Math.max(...rushPeaks.map((at) => 1 - Math.abs(hour - at) / 1.6))
+  return 2 + Math.round(Math.max(0, peak) * 5)
+}
+
+function metroPassengers(walkways, entrance, hour, enlist) {
+  const exit = point(entrance, metroSize.halfLength + 0.9)
+  for (let i = 0; i < metroRiders(hour); i++) {
+    const seed = Math.abs(entrance.x * 3.1 + entrance.z + i * 17.3) % 100
+    enlist(`metro:${entrance.x},${entrance.z}:${i}`, () =>
+      walker([point(entrance, -metroSize.halfLength + 0.7), exit], {
+        walkways,
+        seed,
+        speed: 1.15 + (seed % 0.45),
+        keepRight: 0.25,
+        visits: true,
+        door: { ...exit, yaw: entrance.yaw + Math.PI, street: entrance.street },
+        hidden: true,
+        pause: 1 + i * 6 + (seed % 5),
+        ground: pavement,
+      }),
+    )
+  }
+}
+
 function waitingForBus(stop, enlist) {
   enlist(`stop:${stop.x},${stop.z}`, () =>
     walker([point(stop, 1.5, -0.48)], {
@@ -284,7 +319,43 @@ function waitingForBus(stop, enlist) {
   )
 }
 
-const residentTraits = ({ seed, child, senior, runner, dog, stride, look, female, age }) => ({
+function streetsBeside(network, spot) {
+  const reach = 55
+  const nearest = new Map()
+  const cells = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => key(spot.x + i * tile, spot.z + j * tile)))
+  for (const s of new Set(cells.flatMap((k) => network.cells.get(k) ?? []))) {
+    if (s.length < 20 || !s.name) continue
+    const far = distance(spot, point(s, clamp(along(s, spot), 0, s.length)))
+    if (far < reach && far < (nearest.get(s.name)?.far ?? Infinity)) nearest.set(s.name, { s, far })
+  }
+  return [...nearest.values()].map(({ s }) => s)
+}
+
+function childrenWithBall(walkways, { x, z, streets }, enlist) {
+  for (const s of streets) {
+    const spot = { x, z }
+    const side = Math.sign(across(s, spot)) || 1
+    if (!walkways.at(s, side)) continue
+    const middle = clamp(along(s, spot), 9, s.length - 9)
+    for (const [i, shift] of [-4.5, 4.5].entries()) {
+      const ends = [-2.5, 2.5].map((t) => point(s, middle + shift + t, side * (s.width + 1.4)))
+      enlist(`ball:${s.x},${s.z}:${side}:${i}`, () =>
+        walker(ends, {
+          seed: (Math.abs(ends[0].x * 1.3 + ends[0].z) + i * 13.7) % 100,
+          child: true,
+          playsBall: true,
+          speed: 1.3,
+          travelled: 2.5,
+          direction: i ? 1 : -1,
+          ground: pavement,
+        }),
+      )
+    }
+  }
+}
+
+const residentTraits = ({ seed, child, playsBall, senior, runner, dog, stride, look, female, age }) => ({
+  playsBall,
   female,
   age,
   seed,
@@ -300,14 +371,15 @@ const residentTraits = ({ seed, child, senior, runner, dog, stride, look, female
 const farewell = 190
 const sight = 126
 
-export function crowd(network, places, stops = []) {
+export function crowd(network, places, stops = [], playgrounds = []) {
   const walkways = sidewalkNetwork(network)
+  const playAreas = playgrounds.map(toPoint)
   const members = new Map()
   const gone = new Set()
   let settled = 0,
     started = false
   return {
-    around(car, cells, marks, time) {
+    around(car, cells, marks, time, hour) {
       for (const [id, person] of members) if (distance(person, car) > farewell) members.delete(id)
       const enlist = (id, create) => {
         if (gone.has(id) || members.has(id)) return
@@ -324,6 +396,14 @@ export function crowd(network, places, stops = []) {
           parkPeople(places, k, enlist)
         }
       for (const stop of stops) if (distance(stop, car) < 260) waitingForBus(stop, enlist)
+      for (const entrance of places?.metro ?? [])
+        if (distance(entrance, car) < 160) metroPassengers(walkways, entrance, hour, enlist)
+      if (places)
+        for (const area of playAreas) {
+          if (distance(car, area) > farewell) continue
+          area.streets ??= streetsBeside(network, area)
+          childrenWithBall(walkways, area, enlist)
+        }
       started = true
       return [...members.values()]
     },
@@ -349,6 +429,8 @@ export function crowd(network, places, stops = []) {
     remove(person) {
       gone.add(person.id)
       members.delete(person.id)
+      const friends = person.friends?.members
+      if (friends && person.friends !== person.group) friends.splice(friends.indexOf(person), 1)
       const companions = person.group?.members
       if (companions) companions.splice(companions.indexOf(person), 1)
       if (person.group?.leader === person) person.group.leader = companions[0]

@@ -1,5 +1,6 @@
 import { distance } from './rules.js'
 import { services } from './services.js'
+import { voiceFor } from './voices.js'
 
 const engineVoices = 3
 const sirenPitch = {
@@ -9,7 +10,7 @@ const sirenPitch = {
 }
 
 export function soundscape(car) {
-  let context, engine, engineGain, skidGain, rainGain, waterGain, siren, voices, reported
+  let context, engine, engineGain, skidGain, rainGain, waterGain, siren, voices, reported, hornGain
   let heardUntil = 0,
     thuds = 0,
     audible = false
@@ -87,6 +88,11 @@ export function soundscape(car) {
     waterGain = hissing(1500, 'bandpass')
     const gain = silentGain()
     siren = { gain, tone: oscillatorThrough(gain, 'sawtooth', 620) }
+    hornGain = silentGain()
+    const muffle = context.createBiquadFilter()
+    muffle.frequency.value = 2400
+    muffle.connect(hornGain)
+    for (const frequency of [392, 494]) oscillatorThrough(muffle, 'square', frequency)
     voices = Array.from({ length: engineVoices }, () => {
       const panner = placed(car)
       const gain = silentGain(panner)
@@ -112,8 +118,20 @@ export function soundscape(car) {
     gain.gain.setTargetAtTime(0, now + event.length, 0.03)
     for (const tone of tones) tone.stop(now + event.length + 0.3)
   }
+  window.speechSynthesis?.getVoices()
+  function shout(text, spot) {
+    if (!window.speechSynthesis || distance(spot, car) > 30) return
+    const voice = new SpeechSynthesisUtterance(text)
+    const { voice: speaker, pitch, rate } = voiceFor(spot.speaker, window.speechSynthesis.getVoices())
+    voice.lang = speaker?.lang ?? 'es-CL'
+    if (speaker) voice.voice = speaker
+    Object.assign(voice, { pitch, rate })
+    voice.volume = 1 - distance(spot, car) / 40
+    window.speechSynthesis.speak(voice)
+  }
   function play(event) {
     if (event.type === 'horn') horn(event)
+    else if (event.type === 'poncho') shout('¡Poncho!', event)
     else if (event.type === 'shot') burst(event, { seconds: 0.32, decay: 11, frequency: 5200, loudness: 1.5 })
     else if (event.type === 'clatter')
       burst(event, { seconds: 0.3, decay: 8, frequency: 3200, loudness: 0.5 })
@@ -165,6 +183,7 @@ export function soundscape(car) {
       rainGain,
       waterGain,
       siren.gain,
+      hornGain,
       ...voices.map((voice) => voice.gain),
     ])
       gain.gain.setTargetAtTime(0, now, 0.04)
@@ -205,10 +224,11 @@ export function soundscape(car) {
       playTraffic(world, now)
       playSiren(world, now)
       rainGain.gain.setTargetAtTime((world.weather?.rain ?? 0) * 0.13, now, 0.6)
-      waterGain.gain.setTargetAtTime(car.spraying ? 0.35 : 0, now, 0.1)
+      waterGain.gain.setTargetAtTime(car.spraying ? 0.35 : world.forecourt?.service?.phase === 'fill' ? 0.09 : 0, now, 0.1)
       const speed = Math.abs(car.speed)
       engine.frequency.setTargetAtTime(42 + Math.min(speed, 6) * 7 + (speed % 7) * 6, now, 0.12)
       engineGain.gain.setTargetAtTime(0.069 + speed * 0.003, now, 0.08)
+      hornGain.gain.setTargetAtTime(car.honking ? 0.07 : 0, now, 0.012)
       skidGain.gain.setTargetAtTime(car.skid && !car.onGrass ? 0.9 : 0, now, 0.05)
     },
   }

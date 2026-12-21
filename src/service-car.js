@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { elevation, slope } from './terrain.js'
-import { bodywork, carParts, fireEngine, geometryOf } from './fleet.js'
+import { bodywork, carParts, lampBits, fireEngine, geometryOf } from './fleet.js'
 import { services } from './services.js'
 import { blinking, clamp } from './drive.js'
 
@@ -144,29 +144,18 @@ function buildVehicle(kind) {
         kind === 'fire' ? -3 : frame.front + spec.length * spec.crest + 0.34,
       ),
     }))
-  const high = spec.deck === 1
-  const tailAt =
+  const lamps =
     kind === 'fire'
-      ? [1.02, 1.15, 4.16]
-      : [frame.half * (high ? 0.83 : 0.73), frame.belt * (high ? 0.93 : 0.82), -frame.front + 0.01]
-  const headAt = kind === 'fire' ? [0.93, 1.02, -4.16] : [frame.half * 0.7, frame.nose * 0.86, frame.front]
-  const lamps = [-1, 1].map((side) => ({
-    side,
-    brake: bulb(
-      0xff230b,
-      kind === 'fire' ? 0.2 : frame.half * (high ? 0.13 : 0.31),
-      kind === 'fire' ? 0.36 : high ? 0.22 : 0.11,
-      0.03,
-      side * tailAt[0],
-      tailAt[1],
-      tailAt[2],
-    ),
-    head: bulb(0xfff4d2, frame.half * 0.32, 0.1, 0.04, side * headAt[0], headAt[1], headAt[2]),
-    turns: [
-      bulb(0xff9d1c, 0.12, 0.1, 0.1, side * frame.half * 0.9, headAt[1], headAt[2] + 0.1),
-      bulb(0xff9d1c, 0.12, 0.08, 0.05, side * tailAt[0], tailAt[1] - (high ? 0.2 : 0.12), tailAt[2]),
-    ],
-  }))
+      ? [-1, 1].map((side) => ({
+          side,
+          brake: bulb(0xff230b, 0.2, 0.36, 0.03, side * 1.02, 1.15, 4.16),
+          head: bulb(0xfff4d2, frame.half * 0.32, 0.1, 0.04, side * 0.93, 1.02, -4.16),
+          turns: [
+            bulb(0xff9d1c, 0.12, 0.1, 0.1, side * frame.half * 0.9, 1.02, -4.06),
+            bulb(0xff9d1c, 0.12, 0.08, 0.05, side * 1.02, 0.95, 4.16),
+          ],
+        }))
+      : []
   const shade = new T.Mesh(
     new T.PlaneGeometry(spec.width * 1.08, spec.length * 1.02),
     new T.MeshBasicMaterial({ color: 0x15131c, transparent: true, opacity: 0.4, depthWrite: false }),
@@ -186,9 +175,17 @@ function buildVehicle(kind) {
     shell.rotation.z = (car.bank || 0) * (kind === 'fire' || kind === 'ambulance' ? 1.7 : 1)
     shell.visible = view !== 1
     const [front, rear, right, left] = car.dents ?? [0, 0, 0, 0]
+    const lights = lampBits({
+      head: dark > 0.4,
+      tail: dark > 0.4,
+      brake: car.brake,
+      right: blinking(car, 1),
+      left: blinking(car, -1),
+      running: true,
+    })
     for (const { dents, motion } of states) {
       dents.setXYZW(0, front, rear, right, left)
-      motion.setXYZW(0, -((car.rolled ?? 0) / frame.wheel) % (Math.PI * 2), (car.steer ?? 0) * 0.46, 1, 0)
+      motion.setXYZW(0, -((car.rolled ?? 0) / frame.wheel) % (Math.PI * 2), (car.steer ?? 0) * 0.46, 1, lights)
       dents.needsUpdate = motion.needsUpdate = true
     }
     const rearRow = doors.has('right rear') ? 'right rear' : 'right front'

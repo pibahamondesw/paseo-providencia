@@ -2,7 +2,15 @@ import { pavement } from './terrain.js'
 import { angle, clamp } from './drive.js'
 import { across, along, distance, point } from './rules.js'
 
-export function patrols(routes, network) {
+function patrolFits(e, t, network, places) {
+  const p = point(e, t, e.s.width + 1.23)
+  if (network.closest(p.x, p.z, null, true).edge < 1.1) return null
+  const footprint = [-1.6, 0, 1.6].map((d) => point(e, t + d, e.s.width + 1.23))
+  if (places && footprint.some((q) => places.isBlocked(q, 1.05))) return null
+  return p
+}
+
+export function patrols(routes, network, places = null) {
   const spots = []
   const first = routes.find(
     (e) => e.s.name === 'Av. Nueva Providencia' && e.length >= 60 && distance(e, { x: -424, z: -136 }) < 16,
@@ -10,8 +18,9 @@ export function patrols(routes, network) {
   for (const e of first ? [first, ...routes] : routes) {
     if (e.length < 45 || !e.s.name || (Math.abs(Math.floor(e.x * 7 + e.z * 3)) % 47 !== 0 && e !== first))
       continue
-    const p = point(e, e.length * 0.4, e.s.width + 1.23)
-    if (network.closest(p.x, p.z, null, true).edge < 1.1) continue
+    let p = null
+    for (let t = e.length * 0.4; !p && t < e.length - 12; t += 1.5) p = patrolFits(e, t, network, places)
+    if (!p) continue
     if (spots.some((a) => distance(a, p) < 320)) continue
     spots.push({
       ...p,
@@ -53,7 +62,7 @@ export function surprises(network, playgrounds, car, recruit = null) {
     if (Math.abs(s.dx * car.dx + s.dz * car.dz) < 0.9) return
     const center = point(s, clamp(along(s, lead), 0, s.length))
     if (controls.some((m) => distance(center, m) < 12)) return
-    if (recruit && !(level >= 3 && parks.some((p) => distance(p, center) < 55))) {
+    if (recruit) {
       launchNeighbour(s, level, time)
       return
     }
@@ -87,7 +96,7 @@ export function surprises(network, playgrounds, car, recruit = null) {
       offset: -span * side,
       speed: bike ? 4.6 : child ? 3.6 : 1.85,
       born: time,
-      start: time + (child ? (recruit ? 2.4 : 1.1) : 0.95),
+      start: time + (child ? 1.1 : 0.95),
       crossing: false,
       spin: 0,
     })
@@ -96,7 +105,9 @@ export function surprises(network, playgrounds, car, recruit = null) {
   }
   function launchNeighbour(s, level, time) {
     const prefersBike = level >= 2 && count % 2 === 0
-    const person = recruit.find(s, prefersBike)
+    const child = level >= 3 && recruit.findChild(s)
+    if (child === 'ahead') return
+    const person = child || recruit.find(s, prefersBike)
     if (!person) return
     const side = -Math.sign(across(s, person))
     const crossing = crossingOf(network, s, point(s, along(s, person)), side)
@@ -105,9 +116,10 @@ export function surprises(network, playgrounds, car, recruit = null) {
     actors.push(
       Object.assign(person, crossing, {
         offset: across(s, person),
-        speed: person.bike ? 3.4 : 1.85,
+        speed: person.bike ? 3.4 : person.child ? 3.6 : 1.85,
         recruited: true,
-        start: time + 0.95,
+        ballFrom: across(s, person) * side,
+        start: time + (person.child ? 1.4 : 0.95),
         crossing: false,
         leaving: 0,
         judged: false,
@@ -125,7 +137,7 @@ export function surprises(network, playgrounds, car, recruit = null) {
       const elapsed = time - a.start
       if (a.child) {
         const roll = Math.max(0, elapsed + 0.68)
-        a.ball = point(a.mark, 0, a.side * Math.min(a.span, -a.span + roll * 4.3))
+        a.ball = point(a.mark, 0, a.side * Math.min(a.span, (a.ballFrom ?? -a.span) + roll * 4.3))
       }
       a.spin += dt * a.speed * 1.51
       if (a.recruited && a.walk) a.ground = Math.abs(a.offset) > a.mark.width ? pavement : 0

@@ -1,6 +1,9 @@
+import { directionsGuide } from './navigation.js'
 import { soundscape } from './sound.js'
 import { services } from './services.js'
-import { skies } from './climate.js'
+import {examReport} from './outing.js'
+import {radio,stations,isLive} from './radio.js'
+import { skies,seasons } from './climate.js'
 import { clock, courses } from './race.js'
 import { levels, stopLine } from './practice.js'
 import { nextControl, phase, along, distance } from './rules.js'
@@ -74,6 +77,18 @@ function minimap(data) {
         c.lineWidth = lanes * 3 + 10 - pass * 4
         c.stroke(path)
       }
+    }
+    for(const stop of world.street.stations){
+      if(distance(stop,car)>390)continue
+      c.save()
+      c.translate(stop.x,stop.z)
+      c.rotate(-car.yaw)
+      c.fillStyle='#168268'
+      c.fillRect(-15,-15,30,30)
+      c.fillStyle='white'
+      c.font='bold 22px sans-serif'
+      c.fillText('B',-8,8)
+      c.restore()
     }
     c.beginPath()
     for (const p of trip.route) c.lineTo(p.x, p.z)
@@ -179,6 +194,16 @@ function dashboard(car, state, trip, world, desk) {
   get('next').textContent = state.free ? '' : next ? ' / ' + number(next.points) : 'Máx.'
   get('xp').style.width =
     (next ? Math.max(0, (points - current.points) / (next.points - current.points)) * 100 : 100) + '%'
+  if(state.exam){
+    get('rank').textContent='Examen'
+    get('points').textContent=state.mistakes
+    get('unit').textContent=state.mistakes===1?'infracción':'infracciones'
+    get('next').textContent=''
+    get('xp').style.width=examReport(state.exam).marks+'%'
+  }
+  get('fuel').hidden=!!(desk||trip.race||state.exam)
+  get('fuel').textContent='Bencina '+Math.ceil(car.fuel)+' %'
+  get('fuel').classList.toggle('reserve',car.fuel<15)
   get('health').textContent = 'Auto ' + (100 - car.damage) + ' %'
   get('integrity').style.width = 100 - car.damage + '%'
   get('integrity').style.background = car.damage > 65 ? '#ff746a' : car.damage > 30 ? '#ffcf61' : '#58e8af'
@@ -200,6 +225,10 @@ function dashboard(car, state, trip, world, desk) {
     : trip.near
       ? 'En el destino'
       : (trip.turn?.name ?? 'Sigue derecho')
+  if(trip.stopover&&trip.near){
+    get('direction').textContent=trip.wait?trip.target.bay?'Estacionado':'Cargando…':trip.target.bay?'En paralelo':'Detente'
+    get('road').textContent=trip.hint||'Zona amarilla'
+  }
   if (trip.count && trip.near) {
     get('direction').textContent = trip.wait
       ? trip.pickup
@@ -242,7 +271,7 @@ function dashboard(car, state, trip, world, desk) {
   const cue =
     car.damage >= 100
       ? 'Auto averiado · R para reparar'
-      : state.cue ||
+      :car.fuel===0?'Sin bencina · R para pedir asistencia':car.aquaplaning>.32?'Pérdida de adherencia':state.cue || (car.fuel<15&&!trip.stopover?'Reserva · B para buscar bencinera':'')||
         desk?.state.message ||
         desk?.status ||
         (alert
@@ -264,7 +293,7 @@ function dashboard(car, state, trip, world, desk) {
     const item = document.createElement('div')
     item.className = (toast ? 'result panel ' : '') + (e.delta < 0 ? 'bad' : '')
     const delta = document.createElement('strong')
-    delta.textContent = state.free ? '✓' : (e.delta > 0 ? '+' : '') + number(e.delta)
+    delta.textContent = state.free || e.delta===0 ? '✓' : state.exam?e.delta<0?String(e.delta/100):'✓' : (e.delta > 0 ? '+' : '') + number(e.delta)
     item.append(e.promotion && toast ? 'Nivel ' + (level + 1) + ' · ' + current.challenge : e.label, delta)
     return item
   }
@@ -274,7 +303,7 @@ function dashboard(car, state, trip, world, desk) {
     feedback.replaceChildren(...list.map((e) => row(e, true)))
     get('history').replaceChildren(...events.slice(0, 3).map((e) => row(e, false)))
   }
-  get('stats').textContent =
+  get('stats').textContent =state.exam?'Examen · '+state.mistakes+' infracciones':
     number(points) +
     ' pts · ' +
     Math.floor(trip.stage / 2) +
@@ -283,8 +312,8 @@ function dashboard(car, state, trip, world, desk) {
     ' aciertos · ' +
     state.mistakes +
     ' infracciones'
-  get('challenge').textContent = state.free
-    ? 'Modo libre · Los encargos siguen activos, pero nada suma ni resta puntos. Al salir recuperas tu auto y tu avance.'
+  get('challenge').textContent = state.exam?'Examen de práctica. Sigue las indicaciones y estaciona en paralelo.':state.free
+    ? 'Modo libre · Los encargos siguen activos, pero nada suma ni resta puntos. Al salir sigues desde donde estás, con el puntaje que tenías.'
     : trip.race
       ? 'Contrarreloj · Solo hay multas cerca de una patrulla. Los accidentes siempre cuentan.'
       : 'Nivel ' +
@@ -327,6 +356,7 @@ export function hud(data) {
       document.body.classList.toggle('dark', weather.dark > 0.5)
       document.body.classList.toggle('duty', !!desk)
       get('sirenHint').hidden = !desk?.service.siren
+      get('hornHint').hidden = !!desk?.service.siren
       get('actionHint').hidden = !desk?.service.action
       get('actionName').textContent = desk?.service.action ?? ''
       get('sirenHint').classList.toggle('lit', !!car.siren)
@@ -336,18 +366,245 @@ export function hud(data) {
   }
 }
 
-export function controls(car, reset, changeMode, records, { toggleFree, startDuty, weather, onDuty }) {
+function touchControls(keys) {
+  const panel = get('touch')
+  const arrange = () => {
+    const map = document.querySelector('.map').getBoundingClientRect()
+    const dial = document.querySelector('.speed').getBoundingClientRect()
+    panel.style.setProperty('--steer-left', map.right + 12 + 'px')
+    panel.style.setProperty('--pedals-right', innerWidth - dial.left + 12 + 'px')
+  }
+  const show = () => {
+    panel.hidden = false
+    document.body.classList.add('touch')
+    requestAnimationFrame(arrange)
+  }
+  window.addEventListener('resize', () => panel.hidden || requestAnimationFrame(arrange))
+  if (matchMedia('(pointer: coarse)').matches) show()
+  window.addEventListener('touchstart', show, { once: true, passive: true })
+  for (const button of panel.querySelectorAll('[data-hold]')) {
+    const code = button.dataset.hold
+    const release = () => {
+      keys.delete(code)
+      button.classList.remove('pressed')
+    }
+    button.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      button.setPointerCapture(e.pointerId)
+      keys.add(code)
+      button.classList.add('pressed')
+    })
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, release)
+  }
+  for (const button of panel.querySelectorAll('[data-tap]'))
+    button.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: button.dataset.tap }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: button.dataset.tap }))
+    })
+  panel.addEventListener('contextmenu', (e) => e.preventDefault())
+}
+
+function menuSections(menu) {
+  const tabs = [...menu.querySelectorAll('[role=tab]')]
+  const body = menu.querySelector('.sectionBody')
+  function open(tab) {
+    for (const other of tabs) {
+      const selected = other === tab
+      other.setAttribute('aria-selected', selected)
+      other.tabIndex = selected ? 0 : -1
+      get(other.getAttribute('aria-controls')).hidden = !selected
+    }
+    body.scrollTop = 0
+    tab.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => open(tab)
+    tab.onkeydown = (e) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code]
+      if (!step) return
+      e.preventDefault()
+      const next = tabs[(i + step + tabs.length) % tabs.length]
+      open(next)
+      next.focus()
+    }
+  })
+}
+
+export function controls(car, reset, changeMode, records, { toggleFree, startDuty, weather, onDuty,preferences,startOuting,achievements,profiles }) {
   const keys = new Set()
   const menu = get('menu'),
     atlas = get('atlas')
+  menuSections(menu)
   const soundPlayer = soundscape(car)
+  const music=radio(()=>announceRadio('Sin señal'))
+  const report=get('report')
+  let mode,guideBeforeExam
+  function finishExam(exam){
+    const {marks,passed,summary}=examReport(exam)
+    get('verdict').textContent=(passed?'Aprobado':'Reprobado')+' · '+marks+' / 100'
+    get('details').textContent=summary
+    const faults=get('faults')
+    faults.replaceChildren()
+    const entries=[...exam.errors]
+    if(exam.moves>4)entries.push({label:'Maniobras adicionales',loss:3*(exam.moves-4)})
+    for(const entry of entries){
+      const term=document.createElement('dt'),value=document.createElement('dd')
+      term.textContent=[entry.label,entry.street].filter(Boolean).join(' · ')
+      value.textContent='−'+entry.loss
+      faults.append(term,value)
+    }
+    if(!entries.length)get('details').textContent+=' · Sin infracciones'
+    keys.clear()
+    report.showModal()
+  }
+  get('returnPractice').onclick=()=>report.close()
+  get('paint').value=preferences.paint
+  get('paint').oninput=e=>preferences.paint=e.target.value
+  get('season').replaceChildren(...seasons.map((name,i)=>new Option(name,i)))
+  get('season').onchange=e=>{weather.season=Number(e.target.value);weather.setHour(weather.hour)}
+  const tuner=get('radio')
+  tuner.replaceChildren(...stations.map((name,i)=>new Option(isLive(i)?name+' · en vivo':name,i)))
+  tuner.onchange=()=>music.tune(tuner.selectedIndex)
+  function reachRadios(){
+    for(const option of tuner.options)option.disabled=isLive(option.index)&&!navigator.onLine
+    if(tuner.selectedOptions[0]?.disabled){
+      tuner.selectedIndex=0
+      tuner.onchange()
+    }
+  }
+  reachRadios()
+  addEventListener('online',reachRadios)
+  addEventListener('offline',reachRadios)
+  function announceRadio(text){
+    instruction.hidden=false
+    instruction.textContent='Radio · '+text
+    clearTimeout(hideInstruction)
+    hideInstruction=setTimeout(()=>instruction.hidden=true,2600)
+  }
+  let hideTrophy
+  function celebrate(item){
+    const trophy=get('trophy')
+    get('trophyName').textContent=item.name
+    trophy.hidden=false
+    clearTimeout(hideTrophy)
+    hideTrophy=setTimeout(()=>trophy.hidden=true,4200)
+  }
+  function showTrophies(){
+    const tracker=achievements()
+    const done=tracker.list.filter(item=>tracker.unlocked[item.id]).length
+    get('trophyCount').textContent=done+' de '+tracker.list.length
+    get('trophies').replaceChildren(...tracker.list.map(item=>{
+      const row=document.createElement('li')
+      const unlocked=!!tracker.unlocked[item.id]
+      const value=Math.min(item.goal,item.progress(tracker.stats))
+      row.className=unlocked?'done':''
+      const title=document.createElement('strong'),count=document.createElement('span'),about=document.createElement('small'),bar=document.createElement('div'),fill=document.createElement('i')
+      title.textContent=item.name
+      count.textContent=unlocked?'✓':item.goal===1?'':(Number.isInteger(value)?value:value.toFixed(1).replace('.',','))+' / '+item.goal+(item.unit?' '+item.unit:'')
+      about.textContent=item.description
+      bar.className='bar'
+      fill.style.width=(unlocked?100:value/item.goal*100)+'%'
+      bar.append(fill)
+      row.append(title,count,about,bar)
+      return row
+    }))
+  }
+  function showProfiles(){
+    get('profile').replaceChildren(...profiles.list.map(p=>new Option(p.name,p.id,false,p.id===profiles.active)))
+    get('removeProfile').hidden=profiles.list.length<2
+  }
+  const switchProfile=()=>location.reload()
+  get('profile').onchange=e=>{profiles.choose(e.target.value);switchProfile()}
+  get('newProfile').onclick=()=>{
+    profiles.create(get('profileName').value)
+    switchProfile()
+  }
+  get('profileName').onkeydown=e=>{
+    e.stopPropagation()
+    if(e.key==='Enter')get('newProfile').click()
+  }
+  get('removeProfile').onclick=()=>{
+    const button=get('removeProfile')
+    if(!button.dataset.confirm){
+      button.dataset.confirm='true'
+      button.textContent='Confirmar: se borra su avance'
+      return
+    }
+    profiles.remove(profiles.active)
+    switchProfile()
+  }
+  function chooseOuting(value){
+    if(menu.open)menu.close()
+    keys.clear()
+    startOuting(value)
+  }
+  get('exam').onclick=()=>chooseOuting('exam')
+  get('parking').onclick=()=>chooseOuting('parking')
+  get('fuelStop').onclick=()=>chooseOuting('fuel')
+  const guide = get('guide'),
+    instruction = get('instruction')
+  const speech = window.speechSynthesis
+  let directions, hideInstruction, currentTrip
+  function announce(text) {
+    clearTimeout(hideInstruction)
+    instruction.textContent = text
+    instruction.hidden = false
+    hideInstruction = setTimeout(() => (instruction.hidden = true), 4800)
+    if (!speech || !window.SpeechSynthesisUtterance) return
+    speech.cancel()
+    const message = new SpeechSynthesisUtterance(text)
+    message.lang = 'es-CL'
+    speech.speak(message)
+  }
+  function toggleGuide() {
+    directions = directions ? null : directionsGuide()
+    guide.setAttribute('aria-pressed', !!directions)
+    get('mapGuide').setAttribute('aria-pressed', !!directions)
+    get('mapGuide').textContent = (directions ? 'Desactivar' : 'Activar') + ' indicaciones del juego (I)'
+    if (directions) announce('Indicaciones activadas')
+    else {
+      speech?.cancel()
+      instruction.hidden = true
+    }
+  }
+  guide.onclick = get('mapGuide').onclick = toggleGuide
+  function outingChanged(value){
+    if(mode==='exam'){
+      if(!!directions!==guideBeforeExam)toggleGuide()
+      speech?.cancel()
+      instruction.hidden=true
+    }
+    mode=value
+    if(mode==='exam'){
+      guideBeforeExam=!!directions
+      if(!directions)toggleGuide()
+      announce('Comienza el examen. Sigue las indicaciones y estaciona en paralelo al llegar.')
+    }
+    get('exam').firstChild.textContent=mode==='exam'?'Salir del examen ':'Examen de conducir '
+    get('parking').firstChild.textContent=mode==='parking'?'Cancelar estacionamiento ':'Estacionar '
+    get('fuelStop').firstChild.textContent=mode==='fuel'?'Cancelar desvío ':'Bencinera '
+  }
+  function guideTrip(trip) {
+    if (!directions) return
+    if (currentTrip && currentTrip !== trip.target&& mode!=='exam') {
+      instruction.hidden = true
+      speech?.cancel()
+    }
+    currentTrip = trip.target
+    const message = directions(trip)
+    if (message) announce(message)
+  }
   let view = 0
   const duties = get('duties')
-  const paused = () => menu.open || atlas.open || races.open || duties.open
+  const paused = () => report.open||menu.open || atlas.open || races.open || duties.open
   function toggle(dialog) {
     keys.clear()
     if (dialog.open) dialog.close()
-    else if (!paused()) dialog.showModal()
+    else if (!paused()) {
+      dialog.showModal()
+      dialog.scrollTop=0
+    }
     if (dialog === atlas) {
       const { lat, lng } = locationOf(car)
       const q = lat.toFixed(6) + ',' + lng.toFixed(6)
@@ -401,10 +658,16 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
     get('offDuty').hidden = !active
     duties.showModal()
   }
-  get('duty').onclick = openDuties
+  get('duty').onclick = get('changeDuty').onclick = openDuties
   get('offDuty').onclick = () => chooseDuty(null)
   get('closeDuties').onclick = () => duties.close()
   function refreshSky() {
+    showTrophies()
+    showProfiles()
+    delete get('removeProfile').dataset.confirm
+    get('removeProfile').textContent='Borrar este perfil'
+    get('parking').disabled=get('fuelStop').disabled=!!onDuty()||night||mode==='exam'
+    get('season').value=weather.season
     get('hour').value = weather.hour
     get('hourLabel').textContent = weather.clock
     get('sky').value = weather.sky
@@ -502,7 +765,7 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
       toggle(dialog)
     }
   window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.metaKey || e.ctrlKey || e.altKey||report.open) return
     const code = e.code
     if (['Space', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(code)) e.preventDefault()
     if (e.repeat) return
@@ -518,7 +781,17 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
       return
     }
     if (code === 'KeyM') toggle(atlas)
+    if (code === 'KeyI' && (atlas.open || !paused())) toggleGuide()
     if (paused()) return
+    if(code==='KeyY'){
+      do tuner.selectedIndex=(tuner.selectedIndex+1)%stations.length
+      while(tuner.selectedOptions[0].disabled)
+      tuner.onchange()
+      announceRadio(tuner.selectedOptions[0].text)
+    }
+    if(code==='KeyJ')return chooseOuting('exam')
+    if(code==='KeyB')return chooseOuting('fuel')
+    if(code==='KeyP')return chooseOuting('parking')
     if (code === 'KeyQ') toggleSignal(car, -1)
     if (code === 'KeyE') toggleSignal(car, 1)
     if (code === 'KeyX') toggleSignal(car, 2)
@@ -542,14 +815,25 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
     keys.add(code)
   })
   window.addEventListener('keyup', (e) => keys.delete(e.code))
+  touchControls(keys)
   window.addEventListener('blur', () => keys.clear())
   return {
     keys,
     paused,
-    finish: openCourses,
+    finish: openCourses,finishExam,outingChanged,celebrate,
+    listening:()=>{
+      const index=tuner.selectedIndex
+      const audible=get('audio').getAttribute('aria-pressed')==='true'
+      return index>0&&audible&&!paused()&&!document.hidden&&!(isLive(index)&&!navigator.onLine)?index:0
+    },unavailable:()=>announce('No hay una ruta disponible desde aquí.'),
+    guideTrip,
+    get station() {
+      const audible = get('audio').getAttribute('aria-pressed') === 'true'
+      return audible && tuner.selectedIndex ? stations[tuner.selectedIndex] : 'Radio apagada'
+    },
     get view() {
       return view
     },
-    sound: (world) => soundPlayer.update(world, paused()),
+    sound: (world) => {soundPlayer.update(world, paused());music.update(world,car,paused()||mode==='exam')},
   }
 }

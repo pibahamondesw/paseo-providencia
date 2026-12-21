@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { clamp, lerp } from './drive.js'
+import { lerp } from './drive.js'
+import { coachwork } from './coachwork.js'
 
 const ink = 0x15181d,
   trim = 0x23262c,
@@ -10,252 +11,51 @@ const ink = 0x15181d,
   ember = 0x9c1420,
   plate = 0xf4f2e8
 
-const hatch = { cowl: 0.27, crest: 0.43, fall: 0.86, tail: 0.965, deck: 1 }
-const sedan = { cowl: 0.275, crest: 0.42, fall: 0.71, tail: 0.845, deck: 0.96 }
-const suv = { cowl: 0.265, crest: 0.39, fall: 0.89, tail: 0.97, deck: 1 }
+const hatch = { cowl: 0.255, crest: 0.45, fall: 0.86, tail: 0.965, deck: 1 }
+const sedan = { cowl: 0.265, crest: 0.44, fall: 0.7, tail: 0.875, deck: 0.96 }
+const suv = { cowl: 0.255, crest: 0.42, fall: 0.88, tail: 0.968, deck: 1 }
+const silver = 0xaeb5bc
 
 export const models = {
-  baleno: {
-    name: 'Suzuki Baleno',
-    length: 3.99,
-    width: 1.745,
-    height: 1.5,
-    base: 2.52,
-    ...hatch,
-    belt: 0.93,
-    nose: 0.74,
-    grille: 'wide',
-  },
-  swift: {
-    name: 'Suzuki Swift',
-    length: 3.84,
-    width: 1.735,
-    height: 1.52,
-    base: 2.45,
-    ...hatch,
-    cowl: 0.26,
-    crest: 0.4,
-    belt: 0.95,
-    nose: 0.76,
-    grille: 'hexagon',
-  },
-  morning: {
-    name: 'Kia Morning',
-    length: 3.6,
-    width: 1.595,
-    height: 1.485,
-    base: 2.4,
-    ...hatch,
-    cowl: 0.235,
-    crest: 0.39,
-    belt: 0.93,
-    nose: 0.75,
-    grille: 'slim',
-  },
-  p208: {
-    name: 'Peugeot 208',
-    length: 4.06,
-    width: 1.745,
-    height: 1.43,
-    base: 2.54,
-    ...hatch,
-    cowl: 0.3,
-    crest: 0.46,
-    belt: 0.93,
-    nose: 0.74,
-    grille: 'wide',
-  },
-  yaris: {
-    name: 'Toyota Yaris',
-    length: 4.43,
-    width: 1.73,
-    height: 1.475,
-    base: 2.55,
-    ...sedan,
-    belt: 0.93,
-    nose: 0.72,
-    grille: 'low',
-  },
-  accent: {
-    name: 'Hyundai Accent',
-    length: 4.44,
-    width: 1.73,
-    height: 1.47,
-    base: 2.6,
-    ...sedan,
-    fall: 0.73,
-    belt: 0.93,
-    nose: 0.73,
-    grille: 'hexagon',
-  },
-  sail: {
-    name: 'Chevrolet Sail',
-    length: 4.3,
-    width: 1.735,
-    height: 1.5,
-    base: 2.5,
-    ...sedan,
-    belt: 0.95,
-    nose: 0.77,
-    grille: 'split',
-  },
-  v16: {
-    name: 'Nissan V16',
-    length: 4.33,
-    width: 1.65,
-    height: 1.375,
-    base: 2.43,
-    ...sedan,
-    cowl: 0.29,
-    crest: 0.41,
-    fall: 0.72,
-    tail: 0.8,
-    deck: 0.985,
-    belt: 0.87,
-    nose: 0.75,
-    square: true,
-    grille: 'slim',
-  },
-  rav4: {
-    name: 'Toyota RAV4',
-    length: 4.6,
-    width: 1.855,
-    height: 1.685,
-    base: 2.69,
-    ...suv,
-    belt: 1.05,
-    nose: 0.92,
-    clear: 0.2,
-    cladding: true,
-    wheel: 0.36,
-    grille: 'hexagon',
-  },
-  zs: {
-    name: 'MG ZS',
-    length: 4.32,
-    width: 1.81,
-    height: 1.65,
-    base: 2.585,
-    ...suv,
-    belt: 1.02,
-    nose: 0.86,
-    clear: 0.17,
-    cladding: true,
-    wheel: 0.34,
-    grille: 'wide',
-  },
-  l200: {
-    name: 'Mitsubishi L200',
-    length: 5.3,
-    width: 1.815,
-    height: 1.79,
-    base: 3,
-    cowl: 0.265,
-    crest: 0.36,
-    fall: 0.585,
-    tail: 0.63,
-    deck: 1,
-    belt: 1.12,
-    nose: 0.98,
-    clear: 0.24,
-    cladding: true,
-    wheel: 0.385,
-    pickup: true,
-    grille: 'split',
-  },
-  partner: {
-    name: 'Peugeot Partner',
-    length: 4.4,
-    width: 1.85,
-    height: 1.82,
-    base: 2.79,
-    ...suv,
-    cowl: 0.235,
-    crest: 0.36,
-    fall: 0.97,
-    tail: 0.985,
-    belt: 1.06,
-    nose: 0.86,
-    blind: true,
-    grille: 'low',
-  },
-  dolphin: {
-    name: 'BYD Dolphin',
-    length: 4.29,
-    width: 1.77,
-    height: 1.57,
-    base: 2.7,
-    ...hatch,
-    cowl: 0.22,
-    crest: 0.38,
-    belt: 0.96,
-    nose: 0.79,
-    grille: 'closed',
-  },
-  charger: {
-    name: 'Dodge Charger',
-    length: 5.04,
-    width: 1.905,
-    height: 1.48,
-    base: 3.05,
-    ...sedan,
-    cowl: 0.31,
-    crest: 0.45,
-    fall: 0.71,
-    tail: 0.86,
-    belt: 0.95,
-    nose: 0.8,
-    wheel: 0.36,
-    grille: 'wide',
-  },
-  sprinter: {
-    name: 'Mercedes-Benz Sprinter',
-    length: 5.93,
-    width: 2.02,
-    height: 2.62,
-    base: 3.665,
-    cowl: 0.135,
-    crest: 0.25,
-    fall: 0.985,
-    tail: 0.995,
-    deck: 1,
-    belt: 1.2,
-    nose: 0.98,
-    clear: 0.2,
-    wheel: 0.36,
-    blind: true,
-    upright: true,
-    grille: 'wide',
-  },
+  baleno: { name: 'Suzuki Baleno', length: 3.99, width: 1.745, height: 1.5, base: 2.52, ...hatch, belt: 0.95, nose: 0.76, wheel: 0.325, grille: 'wide', lightBar: false, tailBar: true },
+  swift: { name: 'Suzuki Swift', length: 3.86, width: 1.735, height: 1.5, base: 2.45, ...hatch, belt: 0.95, nose: 0.78, wheel: 0.325, grille: 'hexagon', blackRoof: true, tails: [0.6, 0.6, 0.79] },
+  morning: { name: 'Kia Morning', length: 3.6, width: 1.595, height: 1.485, base: 2.4, ...hatch, cowl: 0.225, crest: 0.42, belt: 0.93, nose: 0.76, wheel: 0.305, grille: 'slim', rims: 'turbine' },
+  p208: { name: 'Peugeot 208', length: 4.06, width: 1.745, height: 1.43, base: 2.54, ...hatch, cowl: 0.285, crest: 0.48, belt: 0.93, nose: 0.75, wheel: 0.33, grille: 'hexagon', blackRoof: true, tailBar: true, rims: 'dark' },
+  yaris: { name: 'Toyota Yaris', length: 4.43, width: 1.73, height: 1.475, base: 2.55, ...sedan, belt: 0.94, nose: 0.74, wheel: 0.32, grille: 'low' },
+  accent: { name: 'Hyundai Accent', length: 4.44, width: 1.76, height: 1.47, base: 2.6, ...sedan, fall: 0.73, belt: 0.94, nose: 0.75, wheel: 0.325, grille: 'hexagon', tailBar: true },
+  soluto: { name: 'Kia Soluto', length: 4.3, width: 1.7, height: 1.46, base: 2.57, ...sedan, belt: 0.94, nose: 0.75, wheel: 0.315, grille: 'slim' },
+  tucson: { name: 'Hyundai Tucson', length: 4.63, width: 1.865, height: 1.67, base: 2.755, ...suv, belt: 1.08, nose: 0.96, clear: 0.19, cladding: true, wheel: 0.375, grille: 'hexagon', rails: silver, tailBar: true, eyes: [0.42, 0.6, 0.72] },
+  seltos: { name: 'Kia Seltos', length: 4.39, width: 1.8, height: 1.64, base: 2.61, ...suv, belt: 1.05, nose: 0.92, clear: 0.19, cladding: true, wheel: 0.36, grille: 'wide', rails: silver, lightBar: true, tailBar: true, blackRoof: true },
+  tiggo: { name: 'Chery Tiggo 7', length: 4.5, width: 1.84, height: 1.7, base: 2.67, ...suv, belt: 1.07, nose: 0.95, clear: 0.19, cladding: true, wheel: 0.37, grille: 'hexagon', rails: silver, tailBar: true, rims: 'dark' },
+  jolion: { name: 'Haval Jolion', length: 4.47, width: 1.84, height: 1.62, base: 2.7, ...suv, belt: 1.03, nose: 0.92, clear: 0.18, cladding: true, wheel: 0.36, grille: 'hexagon', rails: silver, lightBar: false, tailBar: true },
+  corolla: { name: 'Toyota Corolla Cross', length: 4.46, width: 1.825, height: 1.62, base: 2.64, ...suv, belt: 1.05, nose: 0.93, clear: 0.18, cladding: true, wheel: 0.365, grille: 'low', rails: ink },
+  rav4: { name: 'Toyota RAV4', length: 4.6, width: 1.855, height: 1.685, base: 2.69, ...suv, belt: 1.08, nose: 0.97, clear: 0.2, cladding: true, wheel: 0.375, grille: 'hexagon', rails: ink, rims: 'dark' },
+  zs: { name: 'MG ZS', length: 4.32, width: 1.81, height: 1.63, base: 2.585, ...suv, belt: 1.02, nose: 0.88, clear: 0.17, cladding: true, wheel: 0.35, grille: 'hexagon', rails: silver },
+  l200: { name: 'Mitsubishi L200', length: 5.3, width: 1.865, height: 1.79, base: 3.13, cowl: 0.25, crest: 0.37, fall: 0.585, tail: 0.63, deck: 1, belt: 1.13, nose: 1.02, clear: 0.25, cladding: true, wheel: 0.4, pickup: true, grille: 'split', rims: 'dark' },
+  partner: { name: 'Peugeot Partner', length: 4.4, width: 1.85, height: 1.82, base: 2.79, ...suv, cowl: 0.225, crest: 0.37, fall: 0.965, tail: 0.985, belt: 1.08, nose: 0.92, wheel: 0.34, blind: true, grille: 'low', rims: 'steel' },
+  dolphin: { name: 'BYD Dolphin', length: 4.29, width: 1.77, height: 1.57, base: 2.7, ...hatch, cowl: 0.21, crest: 0.4, belt: 0.97, nose: 0.82, wheel: 0.34, grille: 'closed', lightBar: true, tailBar: true, blackRoof: true, rims: 'turbine' },
+  modely: { name: 'Tesla Model Y', length: 4.75, width: 1.92, height: 1.62, base: 2.89, cowl: 0.215, crest: 0.42, fall: 0.8, tail: 0.955, deck: 1, belt: 1.02, nose: 0.86, clear: 0.17, wheel: 0.375, grille: 'closed', blackRoof: true, tailBar: true, rims: 'turbine', eyes: [0.56, 0.66, 0.75] },
+  v16: { name: 'Nissan V16', length: 4.33, width: 1.65, height: 1.375, base: 2.43, ...sedan, cowl: 0.28, crest: 0.42, fall: 0.71, tail: 0.85, belt: 0.88, nose: 0.76, square: true, grille: 'slim', wheel: 0.3, rims: 'steel' },
+  charger: { name: 'Dodge Charger', length: 5.04, width: 1.905, height: 1.48, base: 3.05, ...sedan, cowl: 0.3, crest: 0.46, fall: 0.7, tail: 0.88, belt: 0.97, nose: 0.84, wheel: 0.37, grille: 'wide', tailBar: true, rims: 'dark' },
+  sprinter: { name: 'Mercedes-Benz Sprinter', length: 5.93, width: 2.02, height: 2.62, base: 3.665, cowl: 0.125, crest: 0.25, fall: 0.985, tail: 0.995, deck: 1, belt: 1.22, nose: 1.02, clear: 0.2, wheel: 0.36, blind: true, upright: true, grille: 'wide', rims: 'steel' },
 }
 
 const common = [
-  'baleno',
-  'swift',
-  'morning',
-  'yaris',
-  'accent',
-  'rav4',
-  'sail',
-  'zs',
-  'p208',
-  'l200',
-  'v16',
-  'partner',
-  'dolphin',
+  'baleno', 'tucson', 'swift', 'morning', 'yaris', 'corolla', 'accent', 'rav4', 'tiggo', 'p208', 'l200', 'jolion', 'seltos', 'soluto', 'zs', 'partner', 'dolphin',
+  'modely',
 ]
-const taxis = ['v16', 'yaris', 'accent']
+const taxis = ['soluto', 'yaris', 'accent']
 export const modelOf = (a) => {
   if (a.police) return 'charger'
   if (a.model) return a.model
   const seed = Math.floor(a.seed)
-  return seed % 6 === 0 ? taxis[seed % 3] : common[(seed * 5 + 3) % common.length]
+  return seed % 6 === 0 ? taxis[seed % 3] : common[(seed * 7 + 3) % common.length]
 }
 export const isTaxi = (a) => !a.police && !a.model && Math.floor(a.seed) % 6 === 0
 
 const paints = [
-  0xf1f2f0, 0x9da4ab, 0x2a2d33, 0xe8e6df, 0x7f1d22, 0x1f3f6e, 0x5d646c, 0xc7cbcf, 0xb3271f, 0x3a5a78,
-  0x16181c, 0x8a7f6d, 0xf1f2f0, 0x2f5d50, 0xc96a24,
+  0xf4f5f3, 0x8f979e, 0x24272c, 0xe9ebea, 0x9d1f26, 0x1d3f72, 0x5b636b, 0xc3c8cc, 0xf4f5f3, 0x14161a, 0x3b5e80, 0x737a80,
+  0xb3241f, 0xf4f5f3, 0x2f4a45, 0x30353b, 0xd8dcde, 0x4a5560, 0x0f2b4d,
 ]
 export const paintOf = (a) =>
   a.police ? 0xf8f8f2 : isTaxi(a) ? 0x14161a : (a.paint ?? paints[Math.floor(a.seed * 3) % paints.length])
@@ -384,7 +184,41 @@ function sheet() {
     disc(outer + side * 0.004, y, z, radius * 0.17, side, { color: chrome, shine: 0.5 }, 8)
     origin.wheel = [0, 0, 0]
   }
-  return { parts, quad, grid, box, disc, tire }
+  function wheel(x, y, z, radius, width, side, steerable, { count, width: broad, gap, tone, rubber }) {
+    origin.wheel = [y, z, steerable ? 2 : 1]
+    const inner = x - (side * width) / 2,
+      outer = x + (side * width) / 2
+    const ringed = (profile, look, segments = 22) =>
+      grid(
+        Array.from({ length: segments + 1 }, (_, i) => {
+          const a = (i / segments) * Math.PI * 2
+          return profile.map(([at, r]) => [at, y + Math.cos(a) * r, z + Math.sin(a) * r])
+        }),
+        () => look,
+        side < 0,
+      )
+    ringed([[inner, radius * 0.96], [inner + side * 0.02, radius], [outer - side * 0.025, radius], [outer, radius * 0.95], [outer, radius * 0.78], [outer - side * 0.012, radius * 0.755]], { color: rubber, shine: 0.05 })
+    ringed([[outer - side * 0.006, radius * 0.765], [outer - side * 0.004, radius * 0.7], [outer - side * 0.05, radius * 0.67]], { color: tone, shine: 0.5 })
+    disc(outer - side * 0.05, y, z, radius * 0.68, side, { color: 0x15171b, shine: 0.1 }, 18)
+    const rim = (angle, r, at) => [at, y + Math.cos(angle) * r, z + Math.sin(angle) * r]
+    for (let i = 0; i < count; i++)
+      for (const shift of gap ? [-gap / 2, gap / 2] : [0]) {
+        const a = (i / count) * Math.PI * 2
+        const near = outer - side * 0.016,
+          far = outer - side * 0.008
+        const blade = [
+          rim(a + shift * 0.5 - broad * 0.7, radius * 0.16, near),
+          rim(a + shift * 0.5 + broad * 0.7, radius * 0.16, near),
+          rim(a + shift * 1.25 + broad * 0.42, radius * 0.7, far),
+          rim(a + shift * 1.25 - broad * 0.42, radius * 0.7, far),
+        ]
+        quad(...(side > 0 ? blade : blade.reverse()), { color: tone, shine: 0.45 })
+      }
+    disc(outer - side * 0.004, y, z, radius * 0.17, side, { color: tone, shine: 0.5 }, 10)
+    disc(outer - side * 0.001, y, z, radius * 0.08, side, { color: 0x23272c, shine: 0.4 }, 8)
+    origin.wheel = [0, 0, 0]
+  }
+  return { parts, quad, grid, box, disc, tire, wheel }
 }
 
 const shells = (spec) => {
@@ -416,257 +250,6 @@ const shells = (spec) => {
   }
 }
 
-function lowerBody(s, spec, frame, livery) {
-  const { along, clear, half, belt, nose, doorFront, doorSplit, doorRear } = frame
-  const cowl = along(spec.cowl),
-    tail = along(spec.tail),
-    end = along(1),
-    start = along(0)
-  const deck = spec.pickup ? belt - 0.04 : belt * (spec.deck === 1 ? 1 : 1.02)
-  const bulge = spec.square ? 0.965 : 1
-  const stations = [
-    [start, 0.66, nose * 0.84, 0.36],
-    [start + 0.03, 0.8, nose * 0.95, clear + 0.07],
-    [start + 0.14, 0.92, nose, clear],
-    [start + 0.42, 0.985, lerp(nose, belt, 0.4), clear],
-    [lerp(start + 0.42, cowl, 0.6), 1, lerp(nose, belt, 0.78), clear],
-    [cowl, 1, belt, clear],
-    [doorFront, 1, belt, clear],
-    [doorSplit, 1, belt + 0.01, clear],
-    [doorRear, 1, belt + 0.02, clear],
-    [Math.max(doorRear + 0.04, tail - 0.1), 0.995, deck, clear],
-    [end - 0.3, 0.97, deck, clear + 0.03],
-    [end - 0.08, 0.91, deck - 0.02, clear + 0.06],
-    [end, 0.8, deck - 0.09, 0.4],
-  ].filter(([z], i, all) => i === 0 || z > all[i - 1][0] + 0.001)
-  const section = ([z, w, top, bottom]) => {
-    const x = half * w
-    const right = [
-      [0, top + (z < cowl ? 0.035 : 0.012)],
-      [x * 0.62, top + (z < cowl ? 0.026 : 0.01)],
-      [x * 0.87, top - 0.012],
-      [x * 0.965 * bulge, top - 0.075],
-      [x, lerp(bottom, top, 0.58)],
-      [x * 0.985, lerp(bottom, top, 0.3)],
-      [x * 0.95, bottom + 0.05],
-      [x * 0.86, bottom],
-    ]
-    const points = right.map(([px, py]) => [px, py, z])
-    return [...points.slice().reverse(), ...right.slice(1).map(([px, py]) => [-px, py, z])]
-  }
-  const rows = stations.map(section)
-  const closeUp = (row, z) => row.map(([x, y]) => [x * 0.02, lerp(y, (nose + 0.3) / 2, 0.98), z])
-  rows.unshift(closeUp(rows[0], start - 0.005))
-  rows.push(closeUp(rows.at(-1), end + 0.005))
-  const bands = rows[0].length - 1
-  const side = 5
-  const style = (i, j) => {
-    const onRight = j < bands / 2
-    const band = onRight ? j : bands - 1 - j
-    const z = (rows[i][j][2] + rows[i + 1][j][2]) / 2
-    const inDoor = z > doorFront && z < doorRear && band >= 1 && band < side
-    const part = inDoor
-      ? (onRight ? 'door right ' : 'door left ') + (z < doorSplit ? 'front' : 'rear')
-      : 'body'
-    if (band === 0) return { color: ink, shine: 0.02 }
-    if (band === 1 && (spec.cladding || z < start + 0.3 || z > end - 0.3))
-      return { color: trim, shine: 0.05, part }
-    if (spec.pickup && band >= 6 && z > doorRear + 0.05 && z < end - 0.06) return { color: ink, shine: 0.02 }
-    const custom = livery?.({
-      z,
-      band,
-      side: onRight ? 1 : -1,
-      start,
-      end,
-      cowl,
-      tail,
-      doorFront,
-      doorSplit,
-      doorRear,
-    })
-    return custom === undefined
-      ? { color: 0xffffff, paint: 1, shine: 0.16, part }
-      : { color: custom, shine: 0.16, part }
-  }
-  s.grid(rows, style)
-  for (const at of [doorFront, ...(doorSplit === doorRear ? [] : [doorSplit]), doorRear])
-    for (const sign of [-1, 1]) {
-      const x = sign * (half + 0.002)
-      s.box(x * 0.985, lerp(clear, belt, 0.53), at, 0.035, (belt - clear) * 0.74, 0.014, {
-        color: ink,
-        shine: 0,
-      })
-    }
-}
-
-function greenhouse(s, spec, frame, livery) {
-  const { along, half, belt, height, doorFront, doorSplit, doorRear } = frame
-  const zc = along(spec.cowl) + 0.02,
-    zr0 = along(spec.crest),
-    zr1 = along(spec.fall),
-    zt = along(spec.tail)
-  const roofWidth = spec.upright ? 0.93 : spec.square ? 0.76 : 0.72
-  const levels = [0, 0.1, 0.5, 0.86, 1]
-  const shape = (v) => {
-    const y = lerp(belt - 0.01, height - 0.05, v)
-    const bow = Math.sin(v * Math.PI) * 0.03
-    return {
-      y,
-      x: half * lerp(0.945, roofWidth, v ** 1.25) + bow * 0.4,
-      front: lerp(zc, zr0, v) - bow,
-      rear: lerp(zt, zr1, v) + bow,
-    }
-  }
-  const isGlass = (k) => k === 1 || k === 2
-  const paintwork = (zone) => {
-    const color = livery?.({ zone })
-    return color === undefined ? { color: 0xffffff, paint: 1, shine: 0.16 } : { color, shine: 0.16 }
-  }
-  for (const sign of [-1, 1]) {
-    const splits = levels.map((v) => {
-      const { y, x, front, rear } = shape(v)
-      const pillar = 0.055
-      const stops = [
-        front,
-        front + pillar,
-        Math.max(front + pillar + 0.01, doorSplit - 0.045),
-        doorSplit + 0.045,
-        Math.max(doorSplit + 0.06, Math.min(doorRear, rear - 0.2)),
-        Math.max(doorSplit + 0.08, Math.min(doorRear + 0.07, rear - 0.12)),
-        rear - 0.1,
-        rear,
-      ]
-      return stops.map((z) => [sign * x, y, z])
-    })
-    s.grid(
-      splits,
-      (i, j) => {
-        const part =
-          j < 2
-            ? `door ${sign > 0 ? 'right' : 'left'} front`
-            : j < 4 && !spec.blind
-              ? `door ${sign > 0 ? 'right' : 'left'} rear`
-              : 'body'
-        const panel = { ...paintwork('pillar'), part: j === 2 || j > 4 || j === 0 ? 'body' : part }
-        if (!isGlass(i)) return panel
-        if (j === 1 || (j === 3 && !spec.blind) || (j === 5 && !spec.blind && zt - doorRear > 0.55))
-          return { color: glass, shine: 0.55, part: 'glass ' + part }
-        if (j === 2 || (j === 4 && !spec.blind)) return { color: ink, shine: 0.2, part: 'body' }
-        return panel
-      },
-      sign < 0,
-    )
-  }
-  for (const end of [-1, 1]) {
-    const rows = levels.map((v) => {
-      const { y, x, front, rear } = shape(v)
-      const z = end < 0 ? front : rear
-      return [-1, -0.88, -0.45, 0, 0.45, 0.88, 1].map((u) => [u * x, y, z + end * 0.055 * (1 - u * u)])
-    })
-    s.grid(
-      rows,
-      (i, j) =>
-        isGlass(i) && j > 0 && j < 5 && !(end > 0 && spec.upright)
-          ? { color: glass, shine: 0.55, part: 'glass body' }
-          : paintwork(end < 0 ? 'header' : 'hatch'),
-      end < 0,
-    )
-  }
-  const top = shape(1)
-  const rows = [0, 0.12, 0.5, 0.88, 1].map((t) =>
-    [-1, -0.8, 0, 0.8, 1].map((u) => {
-      const bow = t === 0 || t === 1 ? 0.055 * (1 - u * u) * (t ? 1 : -1) : 0
-      const crown = Math.sin(Math.PI * clamp(t, 0.08, 0.92)) * 0.045 * (1 - 0.55 * u * u)
-      return [u * top.x, top.y + (Math.abs(u) === 1 ? 0 : crown), lerp(top.front, top.rear, t) + bow]
-    }),
-  )
-  s.grid(rows, () => paintwork('roof'), true)
-}
-
-function faceDetails(s, spec, frame) {
-  const { along, half, nose, belt, clear } = frame
-  const front = along(0),
-    rear = along(1)
-  const wide = {
-    slim: [0.9, 0.07],
-    wide: [1.12, 0.17],
-    hexagon: [0.86, 0.2],
-    split: [0.96, 0.15],
-    low: [1, 0.09],
-    closed: [0.4, 0.03],
-  }[spec.grille]
-  const dark = { color: ink, shine: 0.2 }
-  s.box(0, nose * 0.76, front + 0.005, half * wide[0], wide[1], 0.05, dark)
-  s.box(0, clear + 0.17, front + 0.02, half * 1.24, 0.15, 0.06, dark)
-  if (spec.grille === 'split')
-    s.box(0, nose * 0.76, front - 0.02, half * 0.98, 0.03, 0.02, { color: chrome, shine: 0.6 })
-  s.disc(0, nose * 0.77, front - 0.03, 0.001, 1, dark, 3)
-  s.box(0, nose * 0.78, front - 0.022, 0.12, 0.07, 0.02, { color: chrome, shine: 0.6 })
-  s.box(0, clear + 0.28, front - 0.012, 0.36, 0.12, 0.02, { color: plate, shine: 0.05 })
-  s.box(0, spec.deck === 1 ? nose * 0.86 : belt * 0.7, rear + 0.012, 0.4, 0.13, 0.02, {
-    color: plate,
-    shine: 0.05,
-  })
-  s.box(0, clear + 0.2, rear - 0.03, half * 1.5, 0.1, 0.06, { color: trim, shine: 0.05 })
-  if (spec.upright) {
-    for (const side of [-1, 1])
-      s.box(side * half * 0.4, 1.86, rear + 0.04, half * 0.6, 0.62, 0.06, { color: glass, shine: 0.55 })
-    s.box(0, 1.35, rear + 0.04, 0.025, 1.9, 0.06, dark)
-  }
-  for (const side of [-1, 1]) {
-    const tallLamp = spec.square ? 0.12 : 0.13
-    s.box(
-      side * half * 0.7,
-      nose * 0.86,
-      front + 0.055,
-      half * 0.4,
-      tallLamp,
-      0.13,
-      { color: lens, shine: 0.5 },
-      -0.12,
-    )
-    s.box(side * half * 0.7, nose * 0.86 - tallLamp / 2, front + 0.045, half * 0.42, 0.02, 0.13, dark)
-    const high = spec.deck === 1 && !spec.pickup
-    s.box(
-      side * half * (high ? 0.83 : 0.73),
-      belt * (high ? 0.93 : 0.82),
-      rear - 0.045,
-      half * (high ? 0.16 : 0.36),
-      high ? 0.26 : 0.15,
-      0.1,
-      { color: ember, shine: 0.4 },
-    )
-    s.box(side * (half + 0.09), belt + 0.06, frame.doorFront + 0.18, 0.17, 0.12, 0.09, {
-      color: 0xffffff,
-      paint: 1,
-      shine: 0.16,
-      part: `door ${side > 0 ? 'right' : 'left'} front`,
-    })
-    s.box(side * (half - 0.02), belt + 0.03, frame.doorFront + 0.19, 0.12, 0.03, 0.05, {
-      ...dark,
-      part: `door ${side > 0 ? 'right' : 'left'} front`,
-    })
-    for (const [z, row] of [
-      [frame.doorSplit - 0.14, 'front'],
-      ...(frame.doorSplit === frame.doorRear ? [] : [[frame.doorRear - 0.14, 'rear']]),
-    ])
-      s.box(side * (half + 0.006), belt - 0.15, z, 0.03, 0.028, 0.17, {
-        color: chrome,
-        shine: 0.45,
-        part: `door ${side > 0 ? 'right' : 'left'} ${row}`,
-      })
-  }
-}
-
-function runningGear(s, frame) {
-  const { half, wheel, axleFront, axleRear } = frame
-  for (const side of [-1, 1])
-    for (const z of [axleFront, axleRear]) {
-      s.disc(side * (half + 0.004), wheel + 0.015, z, wheel + 0.055, side, { color: 0x0c0d10, shine: 0 }, 18)
-      s.tire(side * (half - 0.085), wheel, z, wheel, 0.2, side, z === axleFront)
-    }
-}
-
 const liveries = {
   taxi: (c) => (c.zone === 'roof' || c.zone === 'header' ? 0xf7b813 : undefined),
   police: (c) => {
@@ -682,10 +265,7 @@ export function carParts(model, livery) {
   const spec = models[model]
   const frame = shells(spec)
   const s = sheet()
-  lowerBody(s, spec, frame, liveries[livery])
-  greenhouse(s, spec, frame, liveries[livery])
-  faceDetails(s, spec, frame)
-  runningGear(s, frame)
+  coachwork(s, spec, frame, liveries[livery])
   if (livery === 'taxi')
     s.box(0, spec.height + 0.07, frame.along(spec.crest) + 0.3, 0.5, 0.14, 0.2, {
       color: 0xffe9a8,
@@ -744,8 +324,9 @@ function skyline() {
         (t - stops[i - 1][0]) / (stops[i][0] - stops[i - 1][0]),
       )
     for (let x = 0; x < width; x++) {
-      const building = x % 8 < 5 && t > 0.5 && t < 0.56 + 0.05 * Math.sin(x)
-      const tone = building ? [76, 90, 98] : [from.r * 255, from.g * 255, from.b * 255]
+      const roofline = 0.555 + 0.018 * Math.sin((x / width) * Math.PI * 10) + 0.012 * Math.sin((x / width) * Math.PI * 26)
+      const built = Math.max(0, Math.min(1, (roofline - t) / 0.03)) * (t > 0.5 ? 0.75 : 0)
+      const tone = [from.r * 255, from.g * 255, from.b * 255].map((value, k) => value + ([92, 106, 114][k] - value) * built)
       data.set([...tone, 255], (j * width + x) * 4)
     }
   }
@@ -758,6 +339,8 @@ function skyline() {
 }
 
 let surroundings
+export const lampBits = ({ head, tail, brake, right, left, running }) =>
+  Number(!!head) + 2 * Number(!!tail) + 4 * Number(!!brake) + 8 * Number(!!right) + 16 * Number(!!left) + 32 * Number(!!running)
 export const reflectionLevel = { value: 1 }
 
 export function bodywork(transparent = false) {
@@ -781,11 +364,23 @@ export function bodywork(transparent = false) {
       attribute vec4 motion;
       varying float shine;
       varying float coverage;
+      varying vec3 lampLight;
+      float lampOn(float bit){return mod(floor(motion.w/bit+.01),2.);}
       ` +
       shader.vertexShader
         .replace(
           '#include <color_vertex>',
-          '#include <color_vertex>\nvColor.rgb=mix(color.rgb,color.rgb*instanceColor.rgb,finish.x);',
+          `#include <color_vertex>
+        vColor.rgb=abs(finish.x-1.)<.5?color.rgb*instanceColor.rgb:color.rgb;
+        lampLight=vec3(0.);
+        if(finish.x>1.5){
+          float kind=finish.x;
+          if(kind<2.5)lampLight=vec3(1.,.95,.82)*lampOn(1.)*1.5;
+          else if(kind<3.5)lampLight=vec3(1.,.05,.03)*(lampOn(2.)*.42+lampOn(4.)*1.35);
+          else if(kind<4.5)lampLight=vec3(1.,.42,.04)*lampOn(8.)*1.7;
+          else if(kind<5.5)lampLight=vec3(1.,.42,.04)*lampOn(16.)*1.7;
+          else lampLight=vec3(.92,.97,1.)*lampOn(32.)*.85;
+        }`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -811,13 +406,14 @@ export function bodywork(transparent = false) {
         transformed.x-=sign(transformed.x)*fold*(.46+.12*cos(transformed.y*18.));`,
         )
     shader.fragmentShader =
-      'varying float shine;varying float coverage;uniform float reflectionLevel;\n' +
+      'varying float shine;varying float coverage;varying vec3 lampLight;uniform float reflectionLevel;\n' +
       shader.fragmentShader
         .replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
         if(coverage<1.0 && fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))))>=coverage) discard;`,
         )
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=lampLight;')
         .replace('#include <specularmap_fragment>', 'float specularStrength=shine*reflectionLevel;')
   }
   return material
@@ -863,7 +459,7 @@ export function fleet(scene, capacity = 36) {
     begin() {
       for (const { mesh } of lines.values()) mesh.count = 0
     },
-    park(a, matrix, visibility) {
+    park(a, matrix, visibility, lights = 0) {
       const line = lineFor(variantKey(modelOf(a), a.police ? 'police' : isTaxi(a) ? 'taxi' : undefined))
       const { mesh } = line
       if (mesh.count < capacity) {
@@ -877,7 +473,7 @@ export function fleet(scene, capacity = 36) {
           -((a.rolled ?? 0) / line.frame.wheel) % (Math.PI * 2),
           a.wheelAngle ?? 0,
           visibility,
-          0,
+          lights,
         )
       }
       return line

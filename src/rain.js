@@ -32,7 +32,8 @@ export function rainfall(scene) {
         vec3 p=position+vec3(fall*.09,-fall,fall*.04);
         p=mod(p-eye,${reach}.)-${reach / 2}.+eye;
         p+=end*vec3(-.035,.46,-.015);
-        fade=(1.-end*.8)*smoothstep(${reach / 2}.,5.,distance(p,eye));
+        float d=distance(p,eye);
+        fade=(1.-end*.8)*(1.-smoothstep(5.,${reach / 2}.,d))*smoothstep(1.2,1.7,d);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader: `uniform float strength;

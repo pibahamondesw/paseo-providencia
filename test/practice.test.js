@@ -56,15 +56,37 @@ test('Pare exige detenerse, Ceda el Paso depende del tráfico lateral', () => {
     assert.equal(bad.state.points, -3000)
   }
 })
-test('Un cruce vacío no regala puntos y se debe esperar hasta que se desocupe', () => {
-  for (const result of [10, 0, -30]) {
-    const { world, mark, state, step } = scenario('cross')
-    const p = { mark, crossing: result !== 0 }
-    world.people = [p]
+test('Un cruce vacío no regala puntos y basta pasar sin atropellar a quien cruza', () => {
+  for (const [crossing, struck, points] of [
+    [true, false, 1000],
+    [false, false, 0],
+    [true, true, -3000],
+  ]) {
+    const { world, mark, state, step, hit } = scenario('cross')
+    const pedestrian = { mark, crossing, walk: true }
+    world.people = [pedestrian]
     step(7)
-    if (result === 10) p.crossing = false
     step(4.5, 2)
-    assert.equal(state.points, result * 100)
+    assert.equal(state.points, 0)
+    if (struck) hit({ actor: pedestrian, force: 5, forward: 1, side: 0 })
+    step(-3, 2)
+    assert.equal(state.points, points)
+  }
+})
+test('Esquivar a quien cruza de improviso suma y ceder el paso también', () => {
+  for (const [waits, label] of [
+    [false, 'Esquivaste al peatón'],
+    [true, 'Cediste el paso'],
+  ]) {
+    const { world, mark, state, step } = scenario('none')
+    const pedestrian = { mark: { ...mark, type: 'hazard' }, crossing: true, walk: true, x: -1, z: 0, offset: -1, side: 1 }
+    world.controls = []
+    world.hazards = [pedestrian]
+    step(9, waits ? 0 : 8)
+    if (waits) pedestrian.offset = 4
+    step(waits ? 9 : -3, waits ? 0 : 8)
+    assert.equal(state.events[0].label, label)
+    assert.equal(state.points, 1000)
   }
 })
 test('El lomo se evalúa al entrar y el exceso sostenido no se cobra por fotograma', () => {
@@ -122,7 +144,7 @@ test('Los umbrales duplican el esfuerzo y no se pierden niveles por una infracci
     assert.equal(state.level, i)
   }
   score('error', 10, false)
-  assert.equal(state.level, 4)
+  assert.equal(state.level, levels.length - 1)
 })
 test('Aparecen peatones, ciclistas y niños con pelota según el nivel y la cercanía del parque', () => {
   const { car } = scenario('cross')
@@ -164,12 +186,11 @@ test('Las multas nocturnas dependen de la distancia a la policía y los choques 
     [121, 0],
     [120, 1],
   ]) {
-    for (const type of ['light', 'stop', 'cross', 'bump']) {
+    for (const type of ['light', 'stop', 'bump']) {
       const p = scenario(type)
       p.world.night = true
       const z = type === 'bump' ? 2.9 : 4.4
       p.world.police = [{ x: distance, z }]
-      if (type === 'cross') p.world.people = [{ mark: p.mark, crossing: true }]
       p.step(z, 10)
       assert.equal(p.state.mistakes, expected, type)
       p.hit({ actor: 'curb', force: 6, forward: 1, side: 0 })
@@ -289,4 +310,69 @@ test('Con sirena no se multan roja, pare, solera, velocidad ni vereda, pero sí 
     curb.hit({ actor: { prop: true, kind: 'bin' }, force: 6, forward: 1, side: 0 })
     assert.ok(curb.state.points < (siren ? 0 : -1800))
   }
+})
+
+function maneuver(signal, free = false) {
+  const network = streetNetwork([
+    [
+      'Origen',
+      4,
+      [
+        [0, 80],
+        [0, 0],
+        [0, -80],
+      ],
+      1,
+    ],
+    [
+      'Destino',
+      2,
+      [
+        [-80, 0],
+        [0, 0],
+        [80, 0],
+      ],
+    ],
+  ])
+  const car = { x: 1.55, z: 20, speed: 6, yaw: 0, steer: 0, signal, signalYaw: 0, blinkTime: 0 }
+  const session = practice(car, {}, free)
+  const world = { controls: [], hazards: [] }
+  function step(x, z, yaw, indicator = car.signal) {
+    const prev = { x: car.x, z: car.z }
+    Object.assign(car, { x, z, yaw, signal: indicator })
+    drive(car, network, new Set(), 0.01)
+    session.update(prev, world, 0.01)
+  }
+  step(1.55, 20, 0)
+  return { step, state: session.state }
+}
+
+test('El cambio de pista se evalúa una vez y requiere señalizar al lado correcto antes de moverse', () => {
+  for (const signal of [0, 1, -1, 2]) {
+    const { step, state } = maneuver(signal)
+    step(1.8, 18, 0.14)
+    step(3.2, 14, 0.21, 1)
+    step(3.05, 13, 0.15)
+    assert.equal(state.mistakes, 0)
+    step(4.25, 10, 0.14)
+    step(4.65, 8, 0)
+    assert.equal(state.mistakes, signal === 1 ? 0 : 1)
+    assert.equal(state.points, signal === 1 ? 0 : -300)
+  }
+})
+
+test('Un viraje recuerda la señal previa aunque se apague al enderezar el volante', () => {
+  for (const signal of [0, 1, -1, 2]) {
+    const { step, state } = maneuver(signal)
+    step(1.55, 6, 0)
+    step(1.3, 4, -0.19)
+    step(0, 1, -0.7, -1)
+    step(-3, -1.8, -1.36, 0)
+    step(-9, -1.87, -Math.PI / 2)
+    step(-14, -1.87, -Math.PI / 2)
+    assert.equal(state.points, signal === -1 ? 0 : -300)
+  }
+  const { step, state } = maneuver(0, true)
+  step(12, 1.87, Math.PI / 2)
+  assert.equal(state.mistakes, 0)
 })

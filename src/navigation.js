@@ -201,6 +201,11 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     paths = directions(rules.routes, trip.target)
     reroute()
   }
+  function stopAt(target,title){
+    Object.assign(trip,{target,title,parking:true,wait:0,count:0,collect:false,delivering:false,pickup:false,onboard:false,stopover:true,duration:target.bay?1.5:3})
+    paths=directions(rules.routes,target)
+    reroute()
+  }
   function reroute() {
     last = { x: car.x, z: car.z, yaw: car.yaw }
     const { s } = network.nearest(car.x, car.z, car.yaw)
@@ -212,8 +217,11 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     trip.route = [last]
     trip.meters = 0
     trip.turn = null
-    trip.near = distance(car, trip.target) < 12 && (s === trip.target.s || s.name === trip.target.s.name)
-    if (trip.near && (!trip.parking || Math.cos(car.yaw - trip.target.yaw) > 0)) {
+    const { station } = trip.target
+    trip.near = station
+      ? station.holds(car, 1)
+      : distance(car, trip.target) < 12 && (s === trip.target.s || s.name === trip.target.s.name)
+    if (trip.near && (station || !trip.parking || Math.cos(car.yaw - trip.target.yaw) > 0)) {
       trip.route.push(trip.target)
       trip.meters = distance(car, trip.target)
       return
@@ -234,14 +242,17 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     while (edge) {
       const { next } = paths.get(edge)
       const end = next ? edge.to : trip.target
+      if (!next && trip.target.approach) trip.route.push(...trip.target.approach)
       trip.meters += distance(trip.route.at(-1), end)
       trip.route.push(end)
       if (next && !trip.turn) {
         const delta = angle(Math.atan2(next.dx, -next.dz) - Math.atan2(edge.dx, -edge.dz))
         if (Math.abs(delta) > 2.45)
-          trip.turn = { arrow: '↶', name: 'Busca dónde retornar', meters: trip.meters }
+          trip.turn = { x: end.x, z: end.z, arrow: '↶', name: 'Busca dónde retornar', meters: trip.meters }
         else if (Math.abs(delta) > 0.63 && (edge.s.name !== next.s.name || Math.abs(delta) > 1.12)) {
           trip.turn = {
+            x: end.x,
+            z: end.z,
             arrow: delta > 0 ? '→' : '←',
             name: next.s.name || 'Próximo cruce',
             meters: trip.meters,
@@ -272,10 +283,10 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
       if (!race.finished) begin()
       return
     }
-    const inRange = distance(car, trip.target) < 12
+    const inRange = trip.target.station?.holds(car, 1) ?? distance(car, trip.target) < 12
     if (distance(car, last) > 0.7 || Math.abs(angle(last.yaw - car.yaw)) > 0.14 || trip.near !== inRange)
       reroute()
-    if (race) return
+    if (race||trip.stopover) return
     if (service) return updateService(dt, keys)
     trip.aligned = !trip.parking || atPickup(car, trip.target)
     if (!trip.near || !trip.aligned || car.wrongWay || Math.abs(car.speed) > 0.1 || car.damage >= 100) {
@@ -304,5 +315,48 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     }
   }
   begin()
-  return { trip, update, reroute, recoverySpot }
+  return { trip, update, reroute, recoverySpot,stopAt }
+}
+
+export function directionsGuide() {
+  let target
+  const announced = new Set()
+  return (trip) => {
+    if (trip.target !== target) {
+      target = trip.target
+      announced.clear()
+    }
+    function notify(key, text) {
+      if (announced.has(key)) return
+      announced.add(key)
+      return text
+    }
+    if (trip.offRoute) return notify('lost', 'Fuera de la ruta. Presiona R para reubicarte.')
+    announced.delete('lost')
+    if (trip.near && !trip.turn) {
+      announced.add('approach')
+      return notify('arrival', target.bay?'Estaciona en paralelo a la derecha':target.station ? 'Detente junto al surtidor' : 'Llegaste a ' + target.name)
+    }
+    const turn = trip.turn
+    if (!turn) {
+      if (trip.meters <= 70) return notify('approach', 'Te acercas a ' + target.name)
+      return
+    }
+    if (turn.meters > 100) return
+    const key = [turn.x, turn.z, turn.arrow, turn.name].join('/')
+    const action =
+      turn.arrow === '↶'
+        ? 'Busca dónde retornar'
+        : 'Dobla a la ' +
+          (turn.arrow === '→' ? 'derecha' : 'izquierda') +
+          (turn.name === 'Próximo cruce'
+            ? ' en el próximo cruce'
+            : ' en ' + turn.name.replace(/^Av\. /, 'avenida '))
+    if (turn.meters <= 23) {
+      announced.add(key)
+      return notify('now' + key, action)
+    }
+    const meters = Math.round(turn.meters / 10) * 10
+    return notify(key, 'En ' + meters + ' metros, ' + action[0].toLowerCase() + action.slice(1))
+  }
 }

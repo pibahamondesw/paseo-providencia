@@ -431,8 +431,10 @@ export function beetle() {
       driverOpen = 0,
       disguised = false,
       tone = 0xff9710,
-      time = 0,
+      elapsed = 0,
       lowered = 0,
+      station,
+      clock,
     } = {},
   ) {
     const night = dark > 0.5
@@ -450,7 +452,7 @@ export function beetle() {
     shell.visible = view !== 1 && !disguised
     contact.visible = !disguised
     for (const patch of patches) patch.visible = !disguised
-    cabinView.update(car, { shown: view === 1, disguised, rain, time, night, raised: lowered })
+    cabinView.update(car, { shown: view === 1, disguised, rain, elapsed, night, raised: lowered, station, clock })
     wheels.forEach((w) => (w.rotation.y = -car.steer * 0.46))
     for (const [side, bulb] of indicators) bulb.emissive.setHex(blinking(car, side) ? 0xffbc13 : 0)
     red.emissive.setHex(car.brake ? 0xff1506 : night ? 0xc60d03 : 0x440000)
@@ -461,5 +463,5 @@ export function beetle() {
     chrome.reflectivity = night ? 0.35 : 0.88
     doors.update(driverOpen, passengerDoor, !disguised)
   }
-  return { group, update, mirrors: cabinView.mirrors }
+  return { group, shell, cabin: cabinView.interior, update, mirrors: cabinView.mirrors }
 }

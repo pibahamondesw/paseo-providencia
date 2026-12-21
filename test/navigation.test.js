@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import data from '../public/providencia.json' with { type: 'json' }
 import { streetNetwork, spawn } from '../src/drive.js'
 import { collectionPose } from '../src/shops.js'
-import { jobs, navigation, scheduleOffset } from '../src/navigation.js'
+import { directionsGuide, jobs, navigation, scheduleOffset } from '../src/navigation.js'
 import { streetRules, distance, point } from '../src/rules.js'
 import { traffic } from '../src/traffic.js'
 
@@ -212,4 +212,35 @@ test('Se retira y entrega a la derecha. La bolsa cambia de mano antes de regresa
     update(trip.duration * 0.41)
     assert.deepEqual(scores, [delivery ? 60 : 20])
   }
+})
+
+test('La guía anticipa cada giro y anuncia la proximidad y la llegada una sola vez', () => {
+  const guide = directionsGuide()
+  const trip = {
+    target: { name: 'Destino' },
+    turn: { x: 1, z: 2, arrow: '→', name: 'Av. Providencia', meters: 110 },
+  }
+  assert.equal(guide(trip), undefined)
+  trip.turn.meters = 95
+  assert.match(guide(trip), /100 metros.*derecha.*avenida Providencia/)
+  trip.turn = { ...trip.turn, meters: 82 }
+  assert.equal(guide(trip), undefined)
+  trip.turn.meters = 20
+  assert.match(guide(trip), /^Dobla a la derecha/)
+  assert.equal(guide(trip), undefined)
+  trip.turn = { ...trip.turn, x: 40, arrow: '←' }
+  assert.match(guide(trip), /izquierda/)
+  trip.turn = null
+  trip.meters = 62
+  assert.match(guide(trip), /acercas a Destino/)
+  assert.equal(guide(trip), undefined)
+  trip.near = true
+  assert.equal(guide(trip), 'Llegaste a Destino')
+  assert.equal(guide(trip), undefined)
+  trip.target = { name: 'Otro lugar' }
+  trip.near = false
+  trip.offRoute = true
+  assert.match(guide(trip), /Fuera de la ruta/)
+  trip.offRoute = false
+  assert.match(guide(trip), /acercas a Otro lugar/)
 })

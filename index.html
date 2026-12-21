@@ -101,17 +101,32 @@
       <b id="clock"></b> <span id="skyName"></span>
     </button>
     <div class="condition panel">
+      <span id="fuel" title="B para buscar bencinera"></span>
       <span id="health"></span>
       <div class="meter"><div id="integrity"></div></div>
     </div>
     <section id="feedback" aria-live="polite"></section>
+    <div id="trophy" class="panel" role="status" hidden><b>Logro desbloqueado</b><span id="trophyName"></span></div>
     <div id="cue" class="panel" hidden></div>
     <aside class="map panel">
       <div class="job">
         <div class="route">
           <b id="turn"></b>
           <div><strong id="direction"></strong><span id="road"></span></div>
+          <button
+            id="guide"
+            title="Indicaciones de ruta (I)"
+            aria-label="Indicaciones de ruta"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24">
+              <path d="M3 9h4l5-4v14l-5-4H3z" />
+              <path class="off" d="m16 10 5 5m0-5-5 5" />
+              <path class="on" d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+            </svg>
+          </button>
         </div>
+        <div id="instruction" role="status" hidden></div>
         <div id="task"></div>
         <div id="goal"></div>
         <div class="meter" hidden><div id="wait"></div></div>
@@ -138,10 +153,27 @@
       <span><kbd>Shift</kbd> Potencia</span>
       <span class="signalKeys"><kbd>Q</kbd><kbd>E</kbd> Señalizar</span>
       <span class="signalKeys"><kbd>X</kbd> Emergencia</span>
+      <span id="hornHint"><kbd>H</kbd> Bocina</span>
       <span id="sirenHint" hidden><kbd>H</kbd> Sirena</span>
       <span id="actionHint" hidden><kbd>G</kbd> <span id="actionName"></span></span>
       <span class="cabinKeys"><kbd>,</kbd><kbd>.</kbd> Mirar a los lados</span>
       <span><kbd>R</kbd> Reubicar</span>
+    </div>
+    <div id="touch" hidden>
+      <div class="steer">
+        <button data-hold="ArrowLeft" aria-label="Girar a la izquierda">◀</button>
+        <button data-hold="ArrowRight" aria-label="Girar a la derecha">▶</button>
+      </div>
+      <div class="quick">
+        <button data-tap="KeyQ" aria-label="Señalizar a la izquierda">⇦</button>
+        <button data-hold="KeyH" aria-label="Bocina">Bocina</button>
+        <button data-tap="KeyC" aria-label="Cambiar cámara">Cámara</button>
+        <button data-tap="KeyE" aria-label="Señalizar a la derecha">⇨</button>
+      </div>
+      <div class="pedals">
+        <button class="gas" data-hold="ArrowUp" aria-label="Acelerar">▲</button>
+        <button class="brake" data-hold="ArrowDown" aria-label="Frenar y retroceder">▼</button>
+      </div>
     </div>
     <aside class="speed panel">
       <svg viewBox="-100 -100 200 200" id="dial" aria-hidden="true">
@@ -157,14 +189,49 @@
       <div id="gear">N</div>
     </aside>
     <dialog id="menu" class="panel">
-      <h2>Pausa</h2>
-      <p id="stats"></p>
-      <div class="columns">
-        <section>
-          <h3>Práctica</h3>
+      <div class="menuLayout">
+        <div class="sections" role="tablist" aria-orientation="vertical" aria-label="Secciones del menú">
+          <h2 tabindex="-1" autofocus>Pausa</h2>
+          <button role="tab" id="tab-drive" aria-controls="section-drive" aria-selected="true">Conducir</button>
+          <button role="tab" id="tab-progress" aria-controls="section-progress" aria-selected="false" tabindex="-1">Progreso</button>
+          <button role="tab" id="tab-trophiesTab" aria-controls="section-trophiesTab" aria-selected="false" tabindex="-1">Logros <small id="trophyCount"></small></button>
+          <button role="tab" id="tab-scoring" aria-controls="section-scoring" aria-selected="false" tabindex="-1">Puntaje</button>
+          <button role="tab" id="tab-profileTab" aria-controls="section-profileTab" aria-selected="false" tabindex="-1">Perfil</button>
+          <button role="tab" id="tab-environment" aria-controls="section-environment" aria-selected="false" tabindex="-1">Hora y clima</button>
+          <button role="tab" id="tab-vehicle" aria-controls="section-vehicle" aria-selected="false" tabindex="-1">Auto y radio</button>
+          <button role="tab" id="tab-keys" aria-controls="section-keys" aria-selected="false" tabindex="-1">Controles</button>
+          <button role="tab" id="tab-about" aria-controls="section-about" aria-selected="false" tabindex="-1">Acerca de</button>
+          <button class="primary" id="resume">Continuar <kbd>Esc</kbd></button>
+        </div>
+        <div class="sectionBody">
+          <section role="tabpanel" id="section-drive" aria-labelledby="tab-drive">
+            <h3>Conducir</h3>
+      <div class="outings">
+        <button id="exam">Examen de conducir <kbd>J</kbd></button>
+        <button id="parking">Estacionar <kbd>P</kbd></button>
+        <button id="fuelStop">Bencinera <kbd>B</kbd></button>
+      </div>
+      <p id="outHint">El examen termina al estacionar. Necesitas 80 de 100 puntos y tu avance se conserva.</p>
+          <h4>Modos de juego</h4>
+          <div class="modes">
+            <button id="changeFree">Modo libre <kbd>L</kbd></button>
+            <button id="changeRace">Carreras nocturnas <kbd>N</kbd></button>
+            <button id="changeDuty">Turnos <kbd>T</kbd></button>
+          </div>
+          </section>
+          <section role="tabpanel" id="section-progress" aria-labelledby="tab-progress" hidden>
+            <h3>Progreso</h3>
+          <p id="stats"></p>
           <p id="challenge"></p>
           <div id="history"></div>
-          <h3>Puntaje</h3>
+          <button id="restart">Empezar de cero</button>
+          </section>
+          <section role="tabpanel" id="section-trophiesTab" aria-labelledby="tab-trophiesTab" hidden>
+            <h3>Logros</h3>
+          <ul id="trophies"></ul>
+          </section>
+          <section role="tabpanel" id="section-scoring" aria-labelledby="tab-scoring" hidden>
+            <h3>Puntaje</h3>
           <p>Una infracción resta tres veces el premio. Los niveles alcanzados se conservan.</p>
           <dl>
             <dt>Pare, roja o preferencia</dt>
@@ -185,6 +252,10 @@
             <dd>−1.500</dd>
             <dt>Derribar mobiliario</dt>
             <dd>−600</dd>
+            <dt>Viraje o cambio de pista sin señalizar</dt>
+            <dd>−300</dd>
+            <dt>Contacto con palomas desde 45 km/h</dt>
+            <dd>−600</dd>
             <dt>Choque o atropello</dt>
             <dd>−3.000</dd>
             <dt>Sentido contrario</dt>
@@ -192,9 +263,18 @@
             <dt>Recoger y entregar</dt>
             <dd>+2.000 y +6.000</dd>
           </dl>
-        </section>
-        <section>
-          <h3>Hora y clima</h3>
+          </section>
+          <section role="tabpanel" id="section-profileTab" aria-labelledby="tab-profileTab" hidden>
+            <h3>Perfil</h3>
+          <label class="sky">Jugando como <select id="profile"></select></label>
+          <div class="profileActions">
+            <input id="profileName" type="text" maxlength="24" placeholder="Nombre del nuevo perfil" autocomplete="off" />
+            <button id="newProfile">Crear</button>
+          </div>
+          <button id="removeProfile">Borrar este perfil</button>
+          </section>
+          <section role="tabpanel" id="section-environment" aria-labelledby="tab-environment" hidden>
+            <h3>Hora y clima</h3>
           <label class="sky"
             >Hora <input id="hour" type="range" min="0" max="23.9" step="0.1" /> <b id="hourLabel"></b
           ></label>
@@ -202,7 +282,19 @@
             >Cielo
             <select id="sky"></select
           ></label>
-          <h3>Controles</h3>
+          <label class="sky">Estación<select id="season"></select></label>
+          </section>
+          <section role="tabpanel" id="section-vehicle" aria-labelledby="tab-vehicle" hidden>
+            <h3>Auto y radio</h3>
+          <label class="sky">Pintura gratis <input type="color" id="paint" value="#ff9710"/></label>
+          <label class="sky">Radio <kbd>Y</kbd><select id="radio"></select></label>
+          </section>
+          <section role="tabpanel" id="section-keys" aria-labelledby="tab-keys" hidden>
+            <h3>Controles</h3>
+          <dl>
+            <dt>Lavaparabrisas</dt><dd>Mantener K</dd>
+            <dt>Desempañar</dt><dd>Mantener U</dd>
+          </dl>
           <dl>
             <dt>Acelerar y girar</dt>
             <dd>W A D o flechas</dd>
@@ -226,6 +318,8 @@
             <dd>Espacio al doblar rápido</dd>
             <dt>Turnos de servicio</dt>
             <dd>T</dd>
+            <dt>Bocina</dt>
+            <dd>Mantener H</dd>
             <dt>Sirena en turno de emergencia</dt>
             <dd>H</dd>
             <dt>Disparar o lanzar agua</dt>
@@ -234,6 +328,8 @@
             <dd>L</dd>
             <dt>Sonido</dt>
             <dd>F</dd>
+            <dt>Indicaciones de ruta</dt>
+            <dd>I</dd>
             <dt>Google Maps</dt>
             <dd>M</dd>
           </dl>
@@ -242,12 +338,9 @@
             conductor regrese al auto. El exceso de velocidad se sanciona después de 100 m continuos sobre el
             límite. Con F activas el sonido.
           </p>
-          <button id="changeFree">Modo libre <kbd>L</kbd></button>
-          <button id="changeRace">Carreras nocturnas <kbd>N</kbd></button>
-          <button id="restart">Empezar de cero</button>
-        </section>
-      </div>
-      <button class="primary" id="resume" autofocus>Continuar <kbd>Esc</kbd></button>
+          </section>
+          <section role="tabpanel" id="section-about" aria-labelledby="tab-about" hidden>
+            <h3>Acerca de</h3>
       <small
         >Las ubicaciones y reglas son aproximadas para practicar.
         <a
@@ -257,12 +350,24 @@
           >Ruta vegana</a
         >
         · <a href="/providencia.json" download>Datos del mapa</a> © OpenStreetMap · Contiene datos modificados
-        de Copernicus Sentinel-2, 2026 ·
-        <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a> ·
+        de Copernicus Sentinel-2, 2026 · <a href="/detalle.json" download>Entorno</a> con alturas derivadas de
+        <a href="https://sites.research.google/gr/open-buildings/temporal/" target="_blank" rel="noopener"
+          >Google Open Buildings 2023</a
+        >
+        · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a> ·
         <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener"
           >Relieve de Tilezen</a
         ></small
       >
+          </section>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="report" class="panel">
+      <h2 id="verdict"></h2>
+      <p id="details"></p>
+      <dl id="faults"></dl>
+      <button id="returnPractice" class="primary">Volver a la práctica</button>
     </dialog>
     <dialog id="races" class="panel">
       <h2 id="courseTitle"></h2>
@@ -298,7 +403,10 @@
         title="Posición del Escarabajo en Google Maps"
         referrerpolicy="no-referrer-when-downgrade"
       ></iframe>
-      <a id="external" target="_blank" rel="noopener">Abrir en Google Maps ↗</a>
+      <div>
+        <button id="mapGuide" aria-pressed="false">Activar indicaciones del juego (I)</button>
+        <a id="external" target="_blank" rel="noopener">Abrir en Google Maps ↗</a>
+      </div>
     </dialog>
     <div id="loading">Preparando Providencia…</div>
     <script type="module" src="/src/main.js"></script>

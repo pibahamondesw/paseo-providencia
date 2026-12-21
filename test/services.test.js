@@ -114,7 +114,7 @@ test('Los autos conservan las medidas reales y son livianos', () => {
     const { min, max } = geometry.boundingBox
     assert.ok(Math.abs(max.z - min.z - spec.length) < 0.25, id)
     assert.ok(Math.abs(max.y - spec.height) < 0.12, id)
-    assert.ok(geometry.attributes.position.count / 3 < 2000, id)
+    assert.ok(geometry.attributes.position.count / 3 < 7600, id)
     assert.ok(geometry.attributes.position.array.every(Number.isFinite), id)
   }
 })

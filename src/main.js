@@ -1,3 +1,4 @@
+import {outing,consumption} from './outing.js'
 import { busStops } from './transit.js'
 import { elevation, slope } from './terrain.js'
 import * as T from 'three'
@@ -24,6 +25,17 @@ import { serviceGarage } from './service-car.js'
 import { doorOpening } from './boarding.js'
 import { reflectionLevel } from './fleet.js'
 import { landmarks } from './landmarks.js'
+import { namePlates } from './parkland.js'
+import { stationSigns } from './forecourt.js'
+import { pesos } from './refuel.js'
+import { metroEntrances } from './metro.js'
+import { achievementTracker, catalog } from './achievements.js'
+import { stations, isLive } from './radio.js'
+import { courses } from './race.js'
+import { levels } from './practice.js'
+import { services } from './services.js'
+import { examReport } from './outing.js'
+import { profileStore } from './profiles.js'
 
 async function start() {
   const [data, detail] = await Promise.all(
@@ -33,7 +45,8 @@ async function start() {
   )
   const network = streetNetwork(data.roads)
   const car = spawn(network)
-  const storage = 'providencia.practice.v1'
+  const profiles = profileStore()
+  const storage = profiles.storageKey()
   let saved
   try {
     saved = JSON.parse(localStorage.getItem(storage))
@@ -51,23 +64,42 @@ async function start() {
   let duty = null
   const weather = climate(saved?.weather)
   world.weather = weather
+  car.fuel=saved?.fuel??100
+  const preferences={paint:saved?.paint??'#ff9710'}
+  let excursion
+  const regular=()=>excursion?.original??{session,gps,car}
+  world.goal=gps.trip.target
   const records = saved?.records ?? []
+  const progress = achievementTracker(
+    catalog({
+      gameStations: stations.filter((name, i) => i && !isLive(i)),
+      dutyKinds: Object.keys(services).length,
+      courses: courses.length,
+      topLevel: levels.length - 1,
+    }),
+    saved?.achievements,
+    (item) => {
+      input.celebrate(item)
+      save()
+    },
+  )
   const difficulty = () => Math.max(session.state.level, gps.trip.race?.course.level ?? 0)
   const save = () => {
-    const { points, level, correct, mistakes } = shelved?.state ?? session.state
-    const { x, z, yaw, damage, dents } = day ?? shelved?.car ?? duty?.car ?? car
+    const { points, level, correct, mistakes } = shelved?.state ?? regular().session.state
+    const { damage, dents } = day ?? shelved?.car ?? duty?.car ?? regular().car
+    const { x, z, yaw } = day ?? (shelved ? car : (duty?.car ?? regular().car))
     try {
       localStorage.setItem(
         storage,
         JSON.stringify({
-          records,
+          records,paint:preferences.paint,achievements:progress.snapshot(),fuel:(day??shelved?.car??duty?.car??regular().car).fuel,
           points,
           pointScale: 100,
           level,
           correct,
           mistakes,
-          stage: shelved?.stage ?? duty?.stage ?? gps.trip.stage,
-          weather: { hours: weather.hours, sky: weather.sky },
+          stage: shelved?.stage ?? duty?.stage ?? regular().gps.trip.stage,
+          weather: { hours: weather.hours, sky: weather.sky,season:weather.season },
           scheduleOffset: gps.trip.offset,
           position: { x, z, yaw, damage, dents },
         }),
@@ -78,7 +110,7 @@ async function start() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) save()
   })
-  if (saved) world.reset(session.state.level)
+  world.reset(session.state.level)
   let heading = car.yaw
   const parkedCar = () => ({
     ...car,
@@ -94,7 +126,63 @@ async function start() {
     boost: false,
     shake: 0,
   })
+  function endOuting(completed=false){
+    if(!excursion)return
+    const {original,mode}=excursion
+    gps=original.gps
+    session=original.session
+    if(mode==='exam'){
+      Object.assign(car,original.car)
+      heading=car.yaw
+      world.goal=gps.trip.target
+      world.reset(difficulty())
+    }else if(completed){
+      if(mode==='parking'){
+        session.score('Estacionado · '+excursion.curb+' cm · '+excursion.moves+' maniobras',excursion.bonus)
+        progress.parked(excursion)
+      }
+    }
+    excursion=null
+    gps.reroute()
+    input.outingChanged()
+    save()
+  }
+  function serveFuel(dt,available){
+    const fueling=excursion?.mode==='fuel'
+    const receipt=world.forecourt.update(dt,available,fueling)
+    if(!receipt)return
+    progress.refueled(receipt.from)
+    if(fueling)endOuting()
+    session.state.events.unshift({label:'Estanque lleno · '+receipt.liters.toFixed(1).replace('.',',')+' L · '+pesos(receipt.cost),delta:0,time:session.state.time})
+    save()
+  }
+  function startOuting(mode){
+    if(excursion?.mode==='exam'&&mode!=='exam')return
+    const cancel=excursion?.mode===mode
+    endOuting()
+    if(cancel)return
+    if(mode==='exam'){
+      if(shelved)toggleFree()
+      if(day)changeMode(null)
+      if(duty)startDuty(null)
+    }else if(day||duty)return
+    const original={session,gps,car:mode==='exam'?parkedCar():car}
+    const guide=navigation(network,rules,car,session.score,gps.trip.stage,null,gps.trip.offset)
+    const next=outing(mode,car,world.street,guide)
+    if(!next){input.unavailable();return}
+    excursion=Object.assign(next,{original})
+    gps=guide
+    world.goal=gps.trip.target
+    if(mode==='exam'){
+      session=practice(car,{level:session.state.level})
+      session.state.exam=next
+      Object.assign(car,{damage:0,dents:[0,0,0,0],fuel:100,speed:0,drift:0,spin:0})
+      world.reset(difficulty())
+    }
+    input.outingChanged(mode)
+  }
   function startDuty(kind) {
+    endOuting()
     if (shelved) toggleFree()
     if (day) changeMode(null)
     const leaving = duty
@@ -106,6 +194,7 @@ async function start() {
     equip(car, kind)
     if (kind) {
       duty = { car: leaving?.car ?? parkedCar(), stage: leaving?.stage ?? gps.trip.stage }
+      car.fuel=100
       const edge = rules.routes.find(
         (e) => e.s === network.nearest(car.x, car.z).s && e.length > 30 && !e.deadEnd,
       )
@@ -144,9 +233,11 @@ async function start() {
     save()
   }
   function toggleFree() {
+    endOuting()
     if (duty) startDuty(null)
     if (shelved) {
-      Object.assign(car, shelved.car)
+      const { damage, dents, fuel } = shelved.car
+      Object.assign(car, { damage, dents, fuel })
       session = practice(car, shelved.state)
       gps = navigation(network, rules, car, session.score, shelved.stage, null, gps.trip.offset)
       shelved = null
@@ -162,6 +253,7 @@ async function start() {
     save()
   }
   function changeMode(index) {
+    endOuting()
     if (shelved) toggleFree()
     if (duty) startDuty(null)
     if (index === null) {
@@ -169,7 +261,7 @@ async function start() {
       day = null
     } else {
       day ??= parkedCar()
-      Object.assign(car, spawn(network))
+      Object.assign(car, spawn(network),{fuel:100})
     }
     session = practice(car, session.state)
     const trial = day ? timeTrial(index, session.state, records[index]) : null
@@ -181,6 +273,10 @@ async function start() {
   const input = controls(
     car,
     (restart = false) => {
+      if(restart)endOuting()
+      else if(session.state.exam)session.score('Reubicación',10,false)
+      if(restart)car.fuel=100
+      else if(car.fuel===0)car.fuel=8
       if (restart && duty) startDuty(null)
       const spot = restart ? null : gps.recoverySpot()
       Object.assign(car, spawn(network))
@@ -201,7 +297,7 @@ async function start() {
     },
     changeMode,
     records,
-    { toggleFree, startDuty, weather, onDuty: () => duty?.desk },
+    { toggleFree, startDuty, weather,preferences,startOuting, onDuty: () => duty?.desk, achievements: () => progress, profiles },
   )
   const drawHud = hud(data)
   const renderer = new T.WebGLRenderer({
@@ -221,6 +317,9 @@ async function start() {
   const light = landscape(scene)
   const load = city(scene, data, network, places, detail)
   const showLandmarks = landmarks(scene, detail.art, network)
+  namePlates(scene, places, elevation)
+  stationSigns(scene, places.stations, elevation)
+  metroEntrances(scene, places)
   const pour = rainfall(scene)
   const animate = neighborhood(scene, world)
   const markSkids = skidmarks(scene)
@@ -253,6 +352,7 @@ async function start() {
     return glance
   }
 
+  const refuelShot = ({ phase }) => ({ behind: -5.3, aside: phase === 'greet' ? -1 : 0.75, height: 1.9, ahead: 0.2, beside: phase === 'greet' ? -0.5 : 0.75, gaze: 0.9 })
   const stage = new T.PerspectiveCamera()
   let directed = 0
   const shots = {
@@ -262,7 +362,9 @@ async function start() {
     fire: { behind: 12, aside: -6.5, height: 3.4, ahead: 1, beside: 6, gaze: 3.6 },
   }
   function directScene(dt) {
-    const shot = duty && input.view !== 1 && gps.trip.wait > 0.015 && shots[gps.trip.scene]
+    const shot =
+      input.view !== 1 &&
+      (world.forecourt.service ? refuelShot(world.forecourt.service) : duty && gps.trip.wait > 0.015 && shots[gps.trip.scene])
     directed = Math.min(1, Math.max(0, directed + (shot ? dt : -dt * 2) * 0.9))
     if (!directed) return
     if (shot) {
@@ -297,7 +399,7 @@ async function start() {
   for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', run)
 
   function frame(now) {
-    let dt = Math.min((now - previous) / 1000, 0.1)
+    let dt = Math.max(0,Math.min((now - previous) / 1000, 0.1))
     previous = now
     input.sound(world)
     if (input.paused()) {
@@ -312,6 +414,7 @@ async function start() {
     weather.update(elapsed, !!race)
     car.wet = weather.wet
     reflectionLevel.value = 1 - weather.dark * 0.75
+    world.goal=gps.trip.target
     if (dt > 0) world.update(dt, difficulty(), collectionPose(gps.trip, car))
     while (dt > 0) {
       const step = Math.min(dt, 1 / 90)
@@ -322,25 +425,42 @@ async function start() {
       dt -= step
       markSkids(car)
     }
+    if(!race&&!duty&&!session.state.exam)car.fuel=Math.max(0,car.fuel-consumption(car,elapsed))
     const back = input.keys.has('KeyV') || car.reverse
     car.rolled = (car.rolled ?? 0) + car.speed * elapsed
     gps.update(elapsed, before, input.keys)
+    serveFuel(elapsed,!race&&!duty&&!session.state.exam&&!gps.trip.wait||excursion?.mode==='fuel')
+    const fueling=world.forecourt.service
+    if(fueling)session.state.cue=fueling.message
+    if(excursion?.update(elapsed,before,fueling)){
+      const report=session.state.exam
+      if(report)progress.exam({...examReport(report),errors:report.errors})
+      endOuting(true)
+      if(report)input.finishExam(report)
+    }
+    input.guideTrip(gps.trip)
     const collection = collectionPose(gps.trip, car)
     if (collection) view = 0
     heading = view === 1 ? car.yaw : car.yaw + angle(heading - car.yaw) * Math.exp(-elapsed * 7)
     const pose = perspective(view, back, car.speed, camera.aspect, car.rig)
+    car.washing=input.keys.has('KeyK')
+    car.defrost=input.keys.has('KeyU')
+    car.honking=input.keys.has('KeyH')&&!duty?.desk.service.siren
     const look = {
       dark: weather.dark,
       rain: weather.rain,
       passengerDoor: doorOpening(gps.trip),
       driverOpen: collection?.open ?? 0,
       time: world.time,
+      station: input.station,
+      clock: weather.clock,
     }
     const tone = { taxi: 0x2a2d33, ambulance: 0xe9ebec, police: 0x2c4a3a, fire: 0xa8241d }[car.service]
     vehicle.update(car, view, {
       ...look,
+      elapsed,
       disguised: !!duty,
-      tone: tone ?? 0xff9710,
+      tone: tone ?? parseInt(preferences.paint.slice(1),16),
       lowered: car.rig?.seat ?? 0,
     })
     if (duty) garage.get(car.service).update(car, view, look)
@@ -386,7 +506,27 @@ async function start() {
     reflect(renderer, car, view === 1 && !back, now)
     renderer.render(scene, camera)
     drawHud(car, view, back, now, world, session.state, gps.trip, weather, duty?.desk)
+    if (duty && duty.desk.completed > (duty.counted ?? 0)) {
+      duty.counted = duty.desk.completed
+      progress.served(duty.desk.state.kind)
+    }
+    const listening = input.listening()
+    progress.drive({
+      meters: Math.abs(car.speed) * elapsed,
+      seconds: elapsed,
+      mode: session.state.exam ? 'exam' : race ? 'race' : duty ? 'duty' : shelved ? 'free' : 'practice',
+      mistakes: session.state.mistakes,
+      damage: car.damage,
+      season: weather.currentSeason,
+      raining: weather.rain > 0.3,
+      hour: weather.hour,
+      street: car.street,
+      level: session.state.level,
+      station: listening && stations[listening],
+      live: listening && isLive(listening),
+    })
     if (race?.finished) {
+      progress.raced(race)
       if (race.record) records[race.index] = race.total
       save()
       input.finish(race)

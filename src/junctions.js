@@ -11,12 +11,15 @@ export function chooseContinuation(edge, actor) {
   const { lanes, oneWay } = edge.s
   const innermost = (oneWay ? lanes : Math.floor(lanes / 2)) - 1
   const whim = fraction(actor.seed * 7.317 + edge.x * 0.137 + edge.z * 0.071)
-  if (whim < 0.68) return edge.next
+  const primaryTurn = turnOf(edge, edge.next)
+  const wrongLane = primaryTurn > 0.4 ? actor.lane >= 0.5 : primaryTurn < -0.4 && actor.lane < innermost - 0.5
+  if (whim < 0.68 && !wrongLane) return edge.next
   const turns = options.filter((next) => {
     if (next === edge.next) return false
     const turn = turnOf(edge, next)
+    if (Math.abs(turn) <= 0.4) return wrongLane
     if (turn > 0.4) return actor.lane < 0.5
-    return turn < -0.4 && !actor.bike && actor.lane >= innermost - 0.5
+    return !actor.bike && actor.lane >= innermost - 0.5
   })
   return turns.length ? turns[Math.floor(whim * 97) % turns.length] : edge.next
 }
@@ -80,11 +83,11 @@ export function junctionGap(a, { mark, clearance, byEdge, vehicles, dt }) {
   const junction = a.edge.to.junction
   if (!junction) return Infinity
   const gap = distanceToStopLine(a, junction, mark, clearance)
-  if (gap < -0.3 || gap > 3 + a.speed ** 2 / 6) {
+  if (gap < -0.3 || gap > 3 + a.speed ** 2 / 4.5) {
     a.yielding = 0
     return Infinity
   }
-  if (exitIsFull(a, junction, byEdge)) return Math.max(0, gap)
+  if (!(a.mood?.blocks && mark?.type==='light' && a.green) && exitIsFull(a, junction, byEdge)) return Math.max(0, gap)
   const controlled =
     mark && mark.type !== 'bump' && mark.type !== 'cross' && junction.members.has(mark.center)
   if (controlled || (a.yielding ?? 0) > 4) return Infinity

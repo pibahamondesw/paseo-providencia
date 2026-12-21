@@ -3,3 +3,5 @@ dist/
 .env*
 .vercel/
 .DS_Store
+tools/data/.cache/
+__pycache__/

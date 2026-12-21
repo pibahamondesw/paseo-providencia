@@ -98,7 +98,7 @@ export function streetNetwork(roads) {
       if (best) return best
     }
   }
-  roundCorners(segments)
+  roundCorners(segments, closest)
   return { segments, closest, nearest, cells }
 }
 
@@ -154,9 +154,19 @@ export function blinking(car, side) {
   return (car.signal === side || car.signal === 2) && car.blinkTime < 0.36
 }
 
+export function waterDepth(x,z){
+  const u=x/26,v=z/26
+  const i=Math.floor(u),j=Math.floor(v)
+  const seed=Math.abs(Math.sin(i*12.31+j*54.7))
+  const a=(u-i-.5)*26,b=(v-j-.5)*26
+  return seed>.68?clamp(1-a*a/14-b*b/6,0,1):0
+}
+
 export function drive(car, network, keys, dt) {
+  const water=(car.wet??0)*waterDepth(car.x,car.z)
+  car.aquaplaning=water*clamp((Math.abs(car.speed)-12)/7,0,1)
   const throttle =
-    car.damage >= 100
+    car.damage >= 100||car.fuel===0
       ? 0
       : Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'))
   const steering =
@@ -169,7 +179,7 @@ export function drive(car, network, keys, dt) {
   const previous = (car.pedal || 0) * pedal > 0 ? car.pedal : 0
   car.pedal = approach(previous, pedal, dt * (car.boost ? 10 : car.brake ? 8 : 3))
   if (car.brake || !throttle) {
-    const braking = (car.boost ? 13.5 : keys.has('Space') ? 8.2 : 6.8) * (1 - 0.22 * (car.wet ?? 0))
+    const braking = (car.boost ? 13.5 : keys.has('Space') ? 8.2 : 6.8) * (1 - 0.22 * (car.wet ?? 0))*(1-.78*car.aquaplaning)
     const resistance = 0.81 + Math.abs(car.speed) * 0.045
     const force = car.brake ? braking * (0.3 - 0.7 * car.pedal) : resistance
     car.speed = approach(car.speed, 0, dt * (force + Math.sign(car.speed) * gravity))
@@ -206,10 +216,10 @@ const wheelbase = 1.2
 const track = 0.62
 
 function steerBody(car, handbrake, dt) {
-  const grip = (car.onGrass ? grassGrip : asphaltGrip) * (1 - 0.3 * (car.wet ?? 0))
+  const grip = (car.onGrass ? grassGrip : asphaltGrip) * (1 - 0.3 * (car.wet ?? 0))*(1-.87*car.aquaplaning)
   const desired = (car.speed * car.steer * 0.225) / (1 + 0.013 * car.speed ** 2)
   const limit = (grip * 1.12) / Math.max(1, Math.abs(car.speed))
-  const turnRate = clamp(desired, -limit, limit)
+  const turnRate = clamp(desired, -limit, limit)*(1-.75*car.aquaplaning)
   car.spin = (car.spin || 0) * Math.exp(-dt * 2.6)
   const turn = (turnRate + car.spin) * dt
   car.yaw += turn
@@ -229,8 +239,10 @@ function steerBody(car, handbrake, dt) {
 
 function readStreet(car, network) {
   const { near, depth } = pavementDepth(network, car)
-  car.onSidewalk = depth > 0.1
-  car.onGrass = depth > 3.35
+  car.segment = near?.s
+  car.onForecourt = depth > 0.1 && !!network.forecourt?.(car)
+  car.onSidewalk = depth > 0.1 && !car.onForecourt
+  car.onGrass = depth > 3.35 && !car.onForecourt
   car.wrongWay = false
   if (!near) return
   car.street = near.s.name || car.street
@@ -238,7 +250,7 @@ function readStreet(car, network) {
   car.wrongWay = depth < 0.5 && near.s.oneWay * (near.s.dx * car.dx + near.s.dz * car.dz) < -0.7
 }
 
-const curbHeight = (depth) => (depth <= 0 ? 0 : depth < 3.35 ? pavement : 0.06)
+const curbHeight = (depth, paved) => (depth <= 0 ? 0 : depth < 3.35 || paved ? pavement : 0.06)
 
 function rollOverCurb(car, network, dt) {
   const wheels = [1, -1].map((end) =>
@@ -250,7 +262,7 @@ function rollOverCurb(car, network, dt) {
     ),
   )
   const [[frontLeft, frontRight], [rearLeft, rearRight]] = wheels.map((axle) =>
-    axle.map(({ depth }) => curbHeight(depth)),
+    axle.map(({ depth }) => curbHeight(depth, car.onForecourt)),
   )
   const height = (frontLeft + frontRight + rearLeft + rearRight) / 4
   const pitch = (frontLeft + frontRight - rearLeft - rearRight) / (4 * wheelbase)
@@ -266,7 +278,7 @@ function rollOverCurb(car, network, dt) {
   const climbed = contact.depth > 0
   const justClimbed = climbed && !car.climbed
   car.climbed = climbed
-  if (!justClimbed || contact.depth > 3.35) return
+  if (!justClimbed || contact.depth > 3.35 || car.onForecourt || network.forecourt?.(car, 1.5)) return
   const forward = car.dx * contact.nx + car.dz * contact.nz
   const force = forward * car.speed
   if (force <= 0) return

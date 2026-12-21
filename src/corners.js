@@ -1,5 +1,5 @@
 import { pavement } from './terrain.js'
-export function roundCorners(segments) {
+export function roundCorners(segments, closest) {
   const nodes = new Map()
   for (const s of segments) {
     s.corners = []
@@ -35,6 +35,7 @@ export function roundCorners(segments) {
       if (ta < 1 || tb < 1) continue
       const cx = x + a.dx * ta - a.dz * (a.s.width + radius)
       const cz = z + a.dz * ta + a.dx * (a.s.width + radius)
+      if (closest?.(cx, cz, null, true)?.edge < 0.25) continue
       const curve = { x, z, cx, cz, radius, a, b }
       a.s.corners.push({ curve, side: a.sign, start: a.sign === 1, trim: ta, draw: true })
       b.s.corners.push({ curve, side: -b.sign, start: b.sign === 1, trim: tb })

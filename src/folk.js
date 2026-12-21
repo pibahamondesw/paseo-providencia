@@ -2,7 +2,7 @@ import * as T from 'three'
 import { bodyGeometry, boneCount, headwear, headwearGeometry, regions, skirtGeometry } from './anatomy.js'
 
 const capacity = 420
-const texels = boneCount * 3 + 10
+const texels = boneCount * 3 + 13
 const colorsAt = boneCount * 3
 
 const constants = Object.entries(regions)
@@ -39,7 +39,13 @@ const vertexHead = `
     if(region == IS_ARM) covered = step(coat.y, look(0, slot.x).w);
     if(region == IS_LEG) covered = step(coat.y, look(1, slot.x).w);
     if(region == IS_TORSO) covered = step(look(3, slot.x).w, coat.y);
-    vec3 at = position + normal * (coat.z * covered + coat.w * girth);
+    vec4 cut = look(11, slot.x);
+    float drape = coat.z;
+    if(region == IS_TORSO) drape += max(0., cut.z) * smoothstep(1.46, 1.3, coat.y);
+    if(region == IS_ARM) drape += max(0., cut.z) * .75 * smoothstep(-.02, .2, coat.y) * (1. - .55 * smoothstep(.86, .97, coat.y));
+    if(region == IS_LEG) drape = max(.001, drape + cut.y * smoothstep(.1, .62, coat.y));
+    if(region == IS_LEG && look(1, slot.x).w < .01) drape -= .02 * smoothstep(.36, .2, coat.y);
+    vec3 at = position + normal * (drape * covered + coat.w * girth);
     if(region == IS_SKIRT) at.y = 1.05 - coat.y * look(8, slot.x).w;
     return at;
   }
@@ -88,23 +94,97 @@ const fragmentHead = `
     color = mix(color, ball, within(1., opening));
     float lash = within(1.28 + .12 * female, opening) * (1. - within(1., opening)) * step(-.001, eye.y);
     color = mix(color, vec3(.04, .025, .02), lash * (.55 + .45 * female));
+    float shades = look(12, owner).x * within(1., length(vec2((x - .034) / .0225, (p.y - .1035) / .0175)));
+    shades = max(shades, look(12, owner).x * within(.003, abs(p.y - .111)) * within(.02, x));
     float arch = p.y - .1275 - .0035 * cos((x - .038) * 70.);
     float brow = within(.0032 - .0011 * female + .0016 * (1. - smoothstep(.02, .05, x)), abs(arch)) * smoothstep(.013, .018, x) * smoothstep(.058, .05, x);
     color = mix(color, hair.rgb * .55, brow * .85);
-    return color;
+    return mix(color, vec3(.012, .013, .016), shades);
+  }
+  float speck(vec3 p){
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    #define CORNER(x, y, z) fract(sin(dot(i + vec3(x, y, z), vec3(127.1, 311.7, 74.7)) + owner) * 43758.5453)
+    return mix(
+      mix(mix(CORNER(0., 0., 0.), CORNER(1., 0., 0.), f.x), mix(CORNER(0., 1., 0.), CORNER(1., 1., 0.), f.x), f.y),
+      mix(mix(CORNER(0., 0., 1.), CORNER(1., 0., 1.), f.x), mix(CORNER(0., 1., 1.), CORNER(1., 1., 1.), f.x), f.y), f.z);
+  }
+  float creases(vec3 p, float strength){
+    float soft = speck(p * vec3(9., 15., 9.)) - .5, fine = speck(p * vec3(21., 44., 21.)) - .5;
+    return 1. + strength * (soft * .3 + fine * .16);
+  }
+  vec3 patterned(vec3 base, vec3 p, float arm){
+    vec4 trimming = look(10, owner);
+    int kind = int(trimming.w + .5);
+    vec3 accent = trimming.rgb;
+    float across = arm < 0. ? p.x : p.z, height = arm < 0. ? p.y : arm * .58;
+    if(kind == 1) return mix(base, accent, within(.0, .16 - abs(fract(height * 17.) - .5)) * step(arm < 0. ? .96 : .06, arm < 0. ? p.y : arm));
+    if(kind == 2){
+      float a = within(.12, abs(fract(across * 13.) - .5)), b = within(.12, abs(fract(height * 13.) - .5));
+      float c = within(.03, abs(fract(across * 13. + .3) - .5)) + within(.03, abs(fract(height * 13. + .3) - .5));
+      return mix(mix(base, accent, .42 * (a + b)), vec3(.03), .35 * min(1., c));
+    }
+    if(kind == 3 && arm < 0. && p.z < 0.){
+      vec2 q = vec2(p.x, p.y - 1.265);
+      float form = fract(owner * .37);
+      float mark = form < .4 ? within(1., length(q / vec2(.052, .052))) : within(.068, abs(q.x)) * within(.03, abs(q.y)) * (form < .7 ? step(.28, fract(q.y * 42.)) : 1.);
+      return mix(base, accent, mark * .92);
+    }
+    if(kind == 4) return arm < 0. ? mix(accent, base, within(0., 1.205 - p.y)) : base;
+    if(kind == 5) return arm < 0. ? mix(base, accent, within(.012, abs(p.y - 1.462))) : accent;
+    if(kind == 6){
+      vec2 q = vec2(arm < 0. ? atan(p.x, -p.z) * .13 : p.z, height) * 24.;
+      vec2 cellAt = floor(q);
+      vec2 shift = fract(sin(vec2(dot(cellAt, vec2(12.9, 78.2)), dot(cellAt, vec2(39.3, 11.1)))) * 4375.5) * .5 + .25;
+      float d = length(fract(q) - shift);
+      vec3 petals = mix(accent, vec3(.95, .84, .6), step(.5, shift.x * 2. - .5));
+      return mix(mix(base, petals, within(.21, d)), vec3(.2, .3, .16), within(.07, d));
+    }
+    if(kind == 7){
+      float q = fract(height * 13.);
+      float zip = arm < 0. && p.z < 0. ? within(.004, abs(p.x)) : 0.;
+      return mix(base, base * .35 + .05, zip) * (.8 + .34 * sin(q * 3.1416)) * (1. - .4 * within(.05, min(q, 1. - q)));
+    }
+    if(kind == 8 && arm < 0. && p.z < 0.){
+      float edge = within(.0022, abs(abs(p.x) - .017)), button = within(.0052, length(vec2(p.x, (fract(p.y * 13.) - .5) / 13.)));
+      return mix(base * (1. - .22 * edge), vec3(.86, .84, .8) * .8, button);
+    }
+    if(kind == 9) return base * (.92 + .11 * sin((arm < 0. ? atan(p.x, p.z) * .16 : p.z) * 420.));
+    return base;
+  }
+  vec3 trousers(vec3 base, float t, vec3 p){
+    vec4 cut = look(11, owner);
+    int fabric = int(cut.x + .5);
+    float x = abs(p.x) - .09;
+    float hem = 1. - .2 * within(.005, abs(t - look(1, owner).w + .022));
+    if(fabric == 1){
+      float worn = .3 * within(.07, abs(x)) * step(p.z, .02) * exp(-pow((t - .32) / .17, 2.)) + .16 * exp(-pow((t - .5) / .07, 2.)) * step(p.z, .02);
+      base = mix(base, base * 1.7 + vec3(.012, .016, .022), worn * 1.6);
+      base *= 1. - .2 * within(.0035, abs(p.z - .004));
+    } else if(fabric == 3) base *= 1. + .16 * within(.004, abs(x)) * step(p.z, 0.) * smoothstep(.04, .16, t);
+    if(fabric == 2) return base * creases(p, .25);
+    return base * hem * creases(p, .55 + .6 * exp(-pow((t - .5) / .08, 2.)) + .7 * smoothstep(.85, 1., t));
   }
   vec3 paintTorso(vec3 skin, vec3 p){
     vec4 top = look(1, owner), inner = look(2, owner), bottom = look(3, owner);
     vec4 stripe = look(6, owner), extra = look(8, owner);
     float front = step(p.z, .0);
     float collar = 1.468 - extra.x * front * smoothstep(.075, 0., abs(p.x));
-    vec3 cloth = top.rgb;
-    float opened = inner.w * front * within(.03 + .035 * smoothstep(1., 1.42, p.y), abs(p.x));
-    cloth = mix(cloth, inner.rgb, opened);
-    cloth *= 1. - .35 * inner.w * front * within(.004, abs(abs(p.x) - .032 - .035 * smoothstep(1., 1.42, p.y)));
+    vec4 cut = look(11, owner), detail = look(12, owner);
+    float tailored = step(1.5, cut.w);
+    float gap = mix(.03 + .035 * smoothstep(1., 1.42, p.y), .07 * smoothstep(1.13, 1.43, p.y), tailored);
+    vec3 cloth = inner.w > .5 ? top.rgb : patterned(top.rgb, p, -1.);
+    float opened = inner.w * front * within(gap, abs(p.x));
+    cloth = mix(cloth, patterned(inner.rgb, p, -1.), opened);
+    cloth *= 1. - .35 * inner.w * front * within(.004, abs(abs(p.x) - gap - .002));
+    cloth *= 1. - .3 * tailored * front * within(.003, abs(abs(p.x) - gap - .042 * smoothstep(1.13, 1.38, p.y))) * step(1.13, p.y);
+    cloth = mix(cloth, vec3(.03), tailored * front * within(.007, length(vec2(p.x - .012, p.y - 1.1))));
+    float pouch = detail.w * front * within(.004, abs(max(abs(p.x) - .085 + .25 * max(0., p.y - 1.06), abs(p.y - 1.075) - .055)));
+    cloth *= 1. - .3 * pouch;
+    cloth *= creases(p, .5 + .7 * exp(-pow((p.y - 1.05) / .06, 2.)));
     float band = max(within(.022, abs(p.y - 1.12)), within(.022, abs(p.y - 1.29)));
     cloth = mix(cloth, stripe.rgb, stripe.w * band);
-    vec3 color = mix(bottom.rgb, cloth, within(0., bottom.w - p.y));
+    vec3 color = mix(trousers(bottom.rgb, 0., p), cloth, within(0., bottom.w - p.y));
     color = mix(color, vec3(.012), extra.z * within(.02, abs(p.y - 1.01)));
     color *= 1. - .22 * within(.004, abs(p.y - bottom.w));
     vec4 strap = look(9, owner);
@@ -124,18 +204,32 @@ const fragmentHead = `
     if(region == IS_TORSO) return paintTorso(skin.rgb, resting);
     vec4 top = look(1, owner), bottom = look(3, owner), stripe = look(6, owner);
     if(region == IS_ARM){
-      vec3 cloth = mix(top.rgb, stripe.rgb, stripe.w * within(.035, abs(painted.y - .72)));
+      vec3 plainly = look(2, owner).w > .5 ? top.rgb : patterned(top.rgb, resting, painted.y);
+      plainly *= creases(resting, .5 + .9 * exp(-pow((painted.y - .54) / .09, 2.))) * (1. - .16 * within(.006, abs(painted.y - .93)) * step(.99, skin.w));
+      vec3 cloth = mix(plainly, stripe.rgb, stripe.w * within(.035, abs(painted.y - .72)));
       cloth *= 1. - .2 * within(.012, abs(painted.y - skin.w + .03)) * step(skin.w, 1.2);
       return mix(skin.rgb, cloth, within(0., painted.y - skin.w));
     }
     if(region == IS_LEG){
-      vec3 cloth = mix(bottom.rgb, stripe.rgb, stripe.w * within(.025, abs(painted.y - .78)));
+      vec3 cloth = mix(trousers(bottom.rgb, painted.y, resting), stripe.rgb, stripe.w * within(.025, abs(painted.y - .78)));
       return mix(skin.rgb, cloth, within(0., painted.y - top.w));
     }
-    if(region == IS_SHOE) return mix(look(4, owner).rgb, vec3(.62, .6, .56), within(.016, painted.y));
+    if(region == IS_SHOE){
+      vec4 detail = look(12, owner);
+      vec3 shoe = look(4, owner).rgb;
+      float side = resting.z - .012;
+      float swoosh = detail.y * within(.007, abs(painted.y - .036 - (side + .05) * -.22)) * within(.045, abs(side + .05));
+      shoe = mix(shoe, mix(look(10, owner).rgb, vec3(1.) - shoe, .35), swoosh * .85);
+      float laces = detail.y * within(.018, abs(abs(resting.x) - .09)) * within(.032, abs(side + .075)) * step(.052, painted.y);
+      shoe = mix(shoe, vec3(.9), laces * step(.5, fract(side * 85.)) * .8);
+      float sole = within(mix(.013, .021, detail.y), painted.y);
+      return mix(shoe, mix(shoe * .3, vec3(.82, .81, .78), detail.y), sole);
+    }
     if(region == IS_HAIR){
       vec3 hair = look(5, owner).rgb;
-      return hair * (.86 + .22 * sin(painted.y * 46.) * sin(painted.y * 17. + resting.y * 60.));
+      float strands = sin(painted.y * 46.) * sin(painted.y * 17. + resting.y * 60.);
+      float sheen = exp(-pow((resting.y - 1.722 + .012 * strands) / .014, 2.));
+      return hair * (.84 + .2 * strands) + (hair * .5 + .03) * sheen * .55;
     }
     if(region == IS_HAT) return look(7, owner).rgb;
     if(region == IS_HELMET){
@@ -143,7 +237,12 @@ const fragmentHead = `
       float visor = step(p.z, -.01) * within(.036, abs(p.y - .1));
       return mix(look(7, owner).rgb, vec3(.012, .016, .026), visor);
     }
-    if(region == IS_SKIRT) return bottom.rgb * (.94 + .06 * sin(atan(resting.x, resting.z) * 6.));
+    if(region == IS_LAYER) return top.rgb * creases(resting, .5) * (int(look(10, owner).w + .5) == 7 && look(2, owner).w < .5 ? .92 : 1.);
+    if(region == IS_ACCENT) return look(10, owner).rgb * (.9 + .12 * sin(resting.y * 300.));
+    if(region == IS_SKIRT){
+      vec3 cloth = look(12, owner).z > .5 ? patterned(bottom.rgb, vec3(resting.x, 1.05 - painted.y * look(8, owner).w, resting.z), -1.) : bottom.rgb;
+      return cloth * (.92 + .08 * sin(atan(resting.x, resting.z) * 6.)) * creases(resting, .4);
+    }
     return vec3(.016);
   }
 `

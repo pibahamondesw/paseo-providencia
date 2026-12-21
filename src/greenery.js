@@ -1,5 +1,6 @@
 import { drawTree } from './trees.js'
 import { point } from './rules.js'
+import { court, globeLamp, pergola, pond, schoolPortal } from './parkland.js'
 
 const sand = 0xdcc8a0,
   steel = 0x35505a,
@@ -18,7 +19,7 @@ export function flatQuad(batch, frame, start, end, offset, width, y, color) {
 }
 
 function trail(batch, path) {
-  const width = 1
+  const { width = 1, tone = sand, y: level = 0.135, plain } = path
   const edges = path.map(([x, z], i) => {
     const [a, b] = path[Math.max(0, i - 1)],
       [c, d] = path[Math.min(path.length - 1, i + 1)]
@@ -33,7 +34,8 @@ function trail(batch, path) {
       b = edges[i]
     const strip = (from, to, y, color) =>
       batch.face(a.at(to, y), b.at(to, y), b.at(from, y), a.at(from, y), color, 1, 1, true)
-    strip(-width, width, 0.135, sand)
+    strip(-width, width, level, tone)
+    if (plain) continue
     for (const side of [-1, 1]) strip(side * width - 0.07, side * width + 0.07, 0.15, 0xb79b77)
   }
 }
@@ -233,7 +235,11 @@ export function drawGarden(garden, batches, random) {
         random,
       )
   garden.flowers.forEach((bed) => flowerbed(detail, bed, random))
-  garden.lamps.forEach((lamp) => parkLamp(solid, lights, pool, lamp))
+  garden.lamps.forEach((lamp) => (lamp.globes ? globeLamp : parkLamp)(solid, lights, pool, lamp))
+  garden.ponds?.forEach((item) => pond(solid, item, random))
+  garden.courts?.forEach((item) => court(solid, item))
+  garden.pergolas?.forEach((item) => pergola(solid, item))
+  garden.portals?.forEach((item) => schoolPortal(solid, item))
   garden.games.forEach((yard) => playground(solid, yard))
   garden.picnics.forEach((picnic) => picnic.seed <= 0.5 && picnicBlanket(detail, picnic))
 }

@@ -72,12 +72,12 @@ export function paintInteriors(c, size) {
   }
 }
 
-export function shopWindows({ solid, detail, interiors }, wall, random) {
+export function shopWindows({ solid, detail, interiors }, wall, random, offset = 0) {
   const bays = Math.max(1, Math.round(wall.width / 3.6))
   const bay = wall.width / bays
   const variant = Math.floor(random() * storefrontVariants)
   const block = (t, o, y, w, h, d, color, batch = detail) => {
-    const p = point(wall, o, t)
+    const p = point(wall, o + offset, t)
     batch.block(p.x, y, p.z, w, h, d, color, wall.yaw)
   }
   const masonry = [0xb9a48f, 0x8e5c4a, 0xd9cdbb, 0x58646a][Math.floor(random() * 4)]
@@ -85,7 +85,7 @@ export function shopWindows({ solid, detail, interiors }, wall, random) {
     const left = -wall.width / 2 + i * bay + 0.2,
       right = left + bay - 0.4
     const at = (t, y) => {
-      const p = point(wall, 0.05, t)
+      const p = point(wall, 0.05 + offset, t)
       return [p.x, y, p.z]
     }
     interiors.face(at(left, 0.5), at(right, 0.5), at(right, 2.5), at(left, 2.5), 0xffffff)
@@ -176,4 +176,104 @@ export function airConditioner(batch, wall, floors, random) {
     const grille = point(wall, 0.38, t)
     batch.block(grille.x, floor * 3.3 + 0.38, grille.z, 0.42, 0.38, 0.03, 0x596064, wall.yaw)
   }
+}
+
+export function storefrontStyle({ name, kind, seed }) {
+  const brands = [
+    [/cruz verde/i, 0x078447, 0xffef47],
+    [/ahumada/i, 0xc62c29, 0xffffff],
+    [/salcobrand/i, 0x0056a5, 0xffffff],
+    [/santander|scotiabank|unimarc/i, 0xc9232e, 0xffffff],
+    [/banco ?estado|itaú/i, 0xf37721, 0x102d65],
+    [/bci|banco de chile/i, 0x003d78, 0xffffff],
+    [/santa isabel/i, 0xaa1e32, 0xffffff],
+    [/starbucks/i, 0x04523e, 0xffffff],
+  ]
+  const brand = brands.find(([pattern]) => pattern.test(name))
+  if (brand) return brand.slice(1)
+  const colors = [
+    [0x7c2f2a, 0xffe9c4],
+    [0x3a2a20, 0xf2d9a6],
+    [0x1f2430, 0xf4c542],
+    [0x12824f, 0xffffff],
+    [0x123c7c, 0xffffff],
+    [[0x22554e, 0xb03a34, 0x255587, 0x474039][Math.floor(seed * 4)], 0xffffff],
+    [0x183657, 0xffebbc],
+    [0x117595, 0xffffff],
+  ]
+  return colors[kind]
+}
+
+export function publicEntrance(layers, door, sign) {
+  const { solid, detail, lights } = layers
+  const {
+    kind,
+    colors: [accent, ink],
+  } = sign
+  const school = kind === 6,
+    hospital = kind === 7,
+    bank = kind === 4,
+    pharmacy = kind === 3
+  const retail = kind <= 3 || kind === 5
+  const width = Math.min(door.wide - 0.12, hospital ? 14 : 10)
+  const half = width / 2,
+    jamb = Math.min(half * 0.53, hospital ? 1.64 : 1.04)
+  const yaw = Math.atan2(door.dx, -door.dz)
+  const block = (o, out, y, w, h, d, color, batch = solid) => {
+    const p = point(door, out, o)
+    batch.block(p.x, y, p.z, w, h, d, color, yaw)
+  }
+  const pale = 0xeeeae0,
+    steel = 0x465862
+  const canopy = hospital ? 1.9 : retail ? 0.95 : 0.58
+  const depth = Math.min(canopy, door.edge - 0.36)
+  if (door.edge > 3.6) flatQuad(solid, door, 0.04, door.edge - 3.2, 0, jamb * 2 + 0.6, 0.1, 0xc9bda9)
+  block(0, 0.08, 0, width, 3.25, 0.18, school ? 0xa85d43 : pale)
+  if (retail && width > 5) shopWindows(layers, { ...door, width, yaw }, () => door.seed, 0.18)
+  for (const side of [-1, 1]) {
+    const bay = half - jamb - 0.18
+    const center = side * (jamb + bay / 2)
+    if (!retail) {
+      block(center, 0.19, 0.37, bay, 2.14, 0.08, school ? 0x594e45 : 0x426478)
+      const n = Math.ceil(bay / (school ? 0.22 : 1.38))
+      for (let i = 1; i < n; i++)
+        block(side * (jamb + (i * bay) / n), 0.26, 0.35, 0.055, 2.19, 0.085, school ? steel : pale, detail)
+      block(center, 0.26, 1.96, bay, 0.065, 0.09, school ? steel : pale)
+    }
+    block(side * (half - 0.1), 0.23, 0, 0.19, 2.7, 0.26, school ? 0xdeb28d : steel)
+    if (hospital) block(side * (half - 0.26), depth - 0.13, 0, 0.2, 2.68, 0.2, pale)
+  }
+  block(0, 0.39, 0, 2 * jamb + 0.22, 2.64, 0.22, steel)
+  block(0, 0.52, 0, 2 * jamb + 0.35, 0.16, 0.37, 0xb9b6a8)
+  for (const side of [-1, 1]) {
+    block((side * jamb) / 2, 0.51, 0.18, jamb - 0.055, 2.32, 0.04, school ? 0x345270 : 0x789da9)
+    block((side * jamb) / 2, 0.54, 1.17, jamb - 0.055, 0.11, 0.035, school ? ink : accent)
+    block(side * 0.13, 0.59, 0.91, 0.035, 0.58, 0.08, pale, detail)
+  }
+  block(0, depth / 2, 2.62, width, 0.12, depth, pale)
+  block(0, depth, 2.69, width, 0.58, 0.12, accent)
+  block(0, depth / 2, 2.57, jamb, 0.05, 0.12, 0xfff4d2, lights)
+  if (school) {
+    block(0, 0.61, 2.45, 2 * jamb + 0.25, 0.14, 0.18, 0xe5be7a)
+    for (let i = -4; i <= 4; i++) block((i * jamb) / 5, 0.55, 1.4, 0.035, 1, 0.04, steel, detail)
+  } else if (pharmacy || hospital) {
+    const o = half - 0.45
+    block(o, 0.47, 1.78, 0.82, 0.8, 0.15, pale)
+    for (const [w, h] of [
+      [0.64, 0.22],
+      [0.22, 0.64],
+    ])
+      block(o, 0.57, 2.18 - h / 2, w, h, 0.08, hospital ? 0x238bbf : 0x14bf58, lights)
+  } else if (bank && half - jamb > 1) {
+    const o = half - 0.64
+    block(o, 0.43, 0, 0.94, 2.1, 0.52, accent)
+    block(o, 0.71, 0.76, 0.78, 1.06, 0.08, steel)
+    block(o, 0.76, 1.27, 0.52, 0.37, 0.04, 0x9adaf2, lights)
+    block(o, 0.82, 1.03, 0.54, 0.065, 0.21, pale, detail)
+    block(o, 0.76, 0.85, 0.37, 0.05, 0.045, 0x191c20, detail)
+  } else if (retail) {
+    for (let i = 0; i < 10; i++)
+      block(((i - 4.5) * width) / 10, depth, 2.47, width / 10, 0.17, 0.08, i % 2 ? pale : accent)
+  }
+  return { half: Math.min(half - 0.14, 3.9), y: 2.72, out: depth + 0.075 }
 }

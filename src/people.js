@@ -1,5 +1,5 @@
 import { angle, clamp, lerp } from './drive.js'
-import { across, along, cycleTime, distance, point } from './rules.js'
+import { across, along, pedestrianPhase, cycleTime, distance, point } from './rules.js'
 import { gapAhead } from './impact.js'
 import { pavement } from './terrain.js'
 
@@ -440,7 +440,7 @@ function mayCross(person, time, dt, vehicles, pace) {
   const span = m.width + 0.92
   const t = cycleTime(m, time)
   const lit = m.type === 'light'
-  const open = lit ? t >= 16 && t < (m.period ?? 32) - 1.2 - (2 * span) / pace : time >= person.ready
+  const open = lit ? pedestrianPhase(m,time)==='green' && t < 30.8 - (2 * span) / pace : time >= person.ready
   const coming = vehicles.some(
     (v) => Math.abs(across(m, v)) < span && Math.abs(along(m, v)) < 2.6 + Math.abs(v.speed) * 0.75,
   )

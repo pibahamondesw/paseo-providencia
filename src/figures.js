@@ -2,6 +2,7 @@ import * as T from 'three'
 import { persona } from './persona.js'
 import { solvePosture, strideAngle, writeBones } from './posture.js'
 import { folkRenderer } from './folk.js'
+import { dressFor, fabrics, patterns } from './wardrobe.js'
 
 const canopy = () => new T.ConeGeometry(0.5, 0.24, 10, 1, true)
 const tones = new Map()
@@ -19,8 +20,12 @@ function accessoriesOf(look, p) {
   const tucked = look.hat || p.bike
   if (look.hairStyle !== 'bald') worn.push(tucked && look.hairStyle === 'curly' ? 'short' : look.hairStyle)
   if (p.bike) worn.push('cyclist')
-  else if (look.hat) worn.push('cap')
-  if (look.glasses) worn.push('glasses')
+  else if (look.hat) worn.push(look.beanie ? 'beanie' : 'cap')
+  if (look.glasses && !look.shades) worn.push('glasses')
+  if (look.collar) worn.push('collar')
+  if (look.hood) worn.push('hood')
+  if (look.scarf) worn.push('scarf')
+  if (look.coat && !(p.sit > 0.5)) worn.push('coat')
   return worn
 }
 
@@ -53,12 +58,29 @@ export function figures(scene, batch, tools) {
     folk.data[i++] = look.belt ? 1 : 0
     folk.data[i++] = look.garment === 'dress' ? 0.56 : 0.46
     write(look.leather, look.bag === 'messenger' ? 1 : look.bag === 'backpack' && !seated ? 2 : 0)
+    write(look.scarf ?? look.accent ?? 0xf3efe6, patterns[look.pattern] ?? 0)
+    const flags = [
+      [fabrics[look.fabric] ?? 0, look.wide ?? 0, look.loose ?? 0, look.blazer ? 2 : look.layer ? 1 : 0],
+      [Number(!!look.shades), Number(!!look.trainers), Number(look.garment === 'dress'), Number(!!look.pocket)],
+    ]
+    for (const values of flags) for (const value of values) folk.data[i++] = value
   }
 
-  function carried(look, p, y, z, girth, hands) {
+  const shaded = (hex) => tone(hex).clone().multiplyScalar(0.72).getHex()
+  function carried(look, p, y, z, girth, hands, shoulder) {
     if (look.bag === 'backpack' && !p.sit) {
-      soft(look.leather, 0, y + 0.31, z + 0.1 * girth + 0.085, 0.27, 0.38, 0.15)
-    } else if (look.bag === 'handbag') soft(look.leather, 0.24 * girth, y - 0.05, z + 0.02, 0.09, 0.19, 0.26)
+      const back = z + 0.1 * girth + 0.08
+      soft(look.leather, 0, y + 0.31, back, 0.27, 0.4, 0.14)
+      soft(shaded(look.leather), 0, y + 0.22, back + 0.075, 0.21, 0.17, 0.06)
+      box(shaded(look.leather), 0, y + 0.37, back + 0.066, 0.23, 0.012, 0.02)
+      rod(shaded(look.leather), -0.03, y + 0.515, back - 0.02, 0.03, y + 0.515, back - 0.02, 0.018)
+    } else if (look.bag === 'handbag') {
+      const x = 0.225 * girth
+      soft(look.leather, x, y - 0.02, z + 0.03, 0.085, 0.19, 0.25)
+      box(shaded(look.leather), x + 0.044, y + 0.03, z + 0.03, 0.008, 0.085, 0.24)
+      box(0xc9b27a, x + 0.05, y - 0.008, z + 0.03, 0.01, 0.022, 0.03)
+      for (const end of [-0.09, 0.13]) rod(look.leather, x - 0.01, y + 0.07, z + end, shoulder[0] + 0.012, shoulder[1] + 0.045, shoulder[2] + end * 0.18, 0.014)
+    }
     else if (look.bag === 'messenger') {
       soft(look.leather, -0.24 * girth, y - 0.04, z + 0.03, 0.09, 0.22, 0.31)
     }
@@ -113,6 +135,32 @@ export function figures(scene, batch, tools) {
     }
     if (p.customer && p.bag) tools.paperBag(hands[1][0], hands[1][1] - 0.032, hands[1][2])
     else if (p.bag) tools.paperBag(hands[0][0], hands[0][1] - 0.032, hands[0][2])
+    if (p.light && !p.incident) {
+      const [x, y, z] = hands[0]
+      if (p.activity === 'donations') {
+        tools.tire(0xd0a860, x, y + 0.05, z - 0.04, 0.15, 0.12, 0.12, 0, 0, Math.PI / 2)
+        tools.tire(0x433226, x, y + 0.127, z - 0.04, 0.005, 0.102, 0.102, 0, 0, Math.PI / 2)
+      } else {
+        const h = (y + hands[1][1]) / 2,
+          d = (z + hands[1][2]) / 2
+        box(0xbc8a51, 0, h, d, 0.43, 0.11, 0.29)
+        box(0x88582e, 0, h + 0.035, d, 0.446, 0.034, 0.3)
+        if (p.activity === 'strawberries') {
+          for (let i = -2; i <= 2; i++)
+            for (let j = -1; j <= 1; j++) {
+              orb(0xde302c, i * 0.078, h + 0.065, d + j * 0.084, 0.078, 0.083, 0.078)
+              orb(0x578333, i * 0.078, h + 0.105, d + j * 0.084, 0.044, 0.015, 0.04)
+            }
+        } else {
+          for (let i = -4; i <= 4; i++) {
+            const u = i * 0.04
+            rod(0x76a346, u, h + 0.05, d + 0.08, u, h + 0.26, d - 0.12, 0.035)
+            orb(0x355f36, u, h + 0.26, d - 0.12, 0.043, 0.053, 0.043)
+          }
+        }
+      }
+      return
+    }
     if (!level || p.moto) return
     if (look.activity === 'headphones') {
       const [x, h, d] = posture.headAt
@@ -130,7 +178,7 @@ export function figures(scene, batch, tools) {
         tools.glow(0xbfe0ff, x, h + 0.041, d - 0.013, 0.063, 0.128, 0.005, -0.75)
       }
     }
-    carried(look, p, y, z, girth, hands)
+    carried(look, p, y, z, girth, hands, posture.limbs[1].shoulder)
   }
 
   function stroller(color) {
@@ -145,5 +193,8 @@ export function figures(scene, batch, tools) {
     rod(0x2a2f3a, -0.2, 1.02, -0.36, 0.2, 1.02, -0.36, 0.03)
   }
 
-  return { person, stroller, heightOf: (p) => persona(p).height, begin: folk.begin, finish: folk.finish }
+  return { person, stroller, heightOf: (p) => persona(p).height, begin(season) {
+      dressFor(season)
+      folk.begin()
+    }, finish: folk.finish }
 }
