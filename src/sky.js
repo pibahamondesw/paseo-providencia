@@ -1,6 +1,7 @@
 import relief from './relief.json' with {type:'json'}
 import { elevation } from './terrain.js'
 import * as T from 'three'
+import { brightenAtmosphere } from './atmosphere.js'
 import { clamp, lerp, randomSource } from './drive.js'
 
 function mountains(radius, profile, seed, base, snowLine) {
@@ -53,51 +54,51 @@ const moods = [
   {
     at: -0.25,
     fog: 0x10162f,
-    sun: 0x8ea2ff,
+    sun: 0xa6b2d8,
     power: 0.5,
-    sky: 0x6f86d6,
-    ground: 0x4a3f5c,
-    fill: 0.72,
+    sky: 0x7888b4,
+    ground: 0x5a5254,
+    fill: 1.1,
     ridge: 0x1c2750,
   },
   {
     at: -0.08,
-    fog: 0x3a3157,
+    fog: 0x3d3b52,
     sun: 0x9a90d8,
     power: 0.42,
-    sky: 0x8d8ad0,
-    ground: 0x6b5068,
-    fill: 0.85,
+    sky: 0x9094b4,
+    ground: 0x665c5c,
+    fill: 1.15,
     ridge: 0x45406e,
   },
   {
     at: 0.03,
-    fog: 0xe29a78,
+    fog: 0xd8a88c,
     sun: 0xff9a5c,
-    power: 1.15,
-    sky: 0xd3b1cc,
+    power: 1.9,
+    sky: 0xcbbcc2,
     ground: 0xb58d84,
-    fill: 1.15,
+    fill: 1.5,
     ridge: 0xc98f92,
   },
   {
     at: 0.2,
-    fog: 0xffd9b0,
-    sun: 0xffcf96,
-    power: 2,
-    sky: 0xf2e6ea,
-    ground: 0xd7c2bb,
-    fill: 1.5,
+    fog: 0xecd6bd,
+    sun: 0xffc98a,
+    power: 3.6,
+    sky: 0xdfe3ea,
+    ground: 0xb8a08c,
+    fill: 1.85,
     ridge: 0xffe2cf,
   },
   {
     at: 0.5,
-    fog: 0xf7ead9,
-    sun: 0xfff0d6,
-    power: 2.5,
-    sky: 0xfffaff,
-    ground: 0xdad5e6,
-    fill: 1.8,
+    fog: 0xbccddc,
+    sun: 0xfff1dc,
+    power: 4,
+    sky: 0xdce6f0,
+    ground: 0xb3a694,
+    fill: 2.05,
     ridge: 0xffffff,
   },
 ]
@@ -180,6 +181,30 @@ const skyShader = {
     }`,
 }
 
+const shadowReach = 54,
+  shadowLead = 20
+
+const shadowTexel = (2 * shadowReach) / 2048,
+  sunStep = Math.PI / 720
+export function steadyShadow() {
+  const across = new T.Vector3(),
+    upward = new T.Vector3(),
+    centre = new T.Vector3()
+  const snap = (value, step) => Math.round(value / step) * step
+  return (sun, bearing, x, y, z) => {
+    const height = snap(Math.asin(bearing.y / bearing.length()), sunStep),
+      heading = snap(Math.atan2(bearing.x, bearing.z), sunStep)
+    bearing.set(Math.sin(heading) * Math.cos(height), Math.sin(height), Math.cos(heading) * Math.cos(height))
+    across.set(0, 1, 0).cross(bearing).normalize()
+    upward.crossVectors(bearing, across)
+    centre.set(x, y, z)
+    const [u, v, w] = [across, upward, bearing].map((axis) => snap(centre.dot(axis), shadowTexel))
+    centre.set(0, 0, 0).addScaledVector(across, u).addScaledVector(upward, v).addScaledVector(bearing, w)
+    sun.target.position.copy(centre)
+    sun.position.copy(centre).addScaledVector(bearing, 130)
+  }
+}
+
 export function landscape(scene) {
   const sky = new T.Mesh(
     new T.SphereGeometry(3300, 48, 32),
@@ -211,8 +236,8 @@ export function landscape(scene) {
   const sun = new T.DirectionalLight(0xffebc9, 2.35)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
-  Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 220 })
-  sun.shadow.normalBias = 0.027
+  Object.assign(sun.shadow.camera, { left: -shadowReach, right: shadowReach, top: shadowReach, bottom: -shadowReach, near: 1, far: 260 })
+  sun.shadow.normalBias = 0.13
   sun.shadow.bias = -0.00025
   sun.shadow.radius = 2
   const ambient = new T.HemisphereLight(0xfffaff, 0xdad5e6, 1.85)
@@ -228,6 +253,7 @@ export function landscape(scene) {
     fill: 1,
   }
   const bearing = new T.Vector3()
+  const settle = steadyShadow()
   const { uniforms } = sky.material
   return ({ x, z, dx, dz }, weather) => {
     setSeason(weather.currentSeason??1)
@@ -241,9 +267,10 @@ export function landscape(scene) {
     uniforms.rain.value = rain
     uniforms.wind.value = weather.wind
     scene.fog.color.copy(mood.fog)
-    scene.fog.density = 0.0056+smog*.0025 + dark * 0.0022 + rain * 0.0042
+    scene.fog.density = 0.005+smog*.0025 + dark * 0.0022 + rain * 0.0042
     sun.color.copy(mood.sun)
     sun.intensity = mood.power * (1 - clouds * 0.72)
+    brightenAtmosphere(weather, mood.fog, mood.sun)
     ambient.color.copy(mood.sky)
     ambient.groundColor.copy(mood.ground)
     ambient.intensity = mood.fill * (1 + clouds * 0.12 * daylight)
@@ -254,17 +281,13 @@ export function landscape(scene) {
       ridge.material.depthWrite=false
       ridge.renderOrder=ridge===sky.children[0]?-3:-2
     }
-    beams.intensity = dark * 400
+    beams.intensity = dark * 170
     const y = elevation(x, z)
     beams.position.set(x + dx * 1.96, y + 0.87, z + dz * 1.96)
     beams.target.position.set(x + dx * 17, y, z + dz * 17)
     sky.position.set(x, y, z)
-    const cx = Math.round(x / 4) * 4,
-      cz = Math.round(z / 4) * 4
     if (at.y > -0.02) bearing.set(at.x, Math.max(0.24, at.y), at.z)
     else bearing.set(-at.x, Math.max(0.45, -at.y), -at.z - 0.2)
-    bearing.normalize().multiplyScalar(105)
-    sun.position.set(cx + bearing.x, y + bearing.y, cz + bearing.z)
-    sun.target.position.set(cx, y, cz)
+    settle(sun, bearing, x + dx * shadowLead, y, z + dz * shadowLead)
   }
 }

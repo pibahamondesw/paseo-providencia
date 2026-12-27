@@ -149,7 +149,7 @@ export function drawTree(batch, { x, z, shape, onGrass }, random) {
       batch.face([u,h,v],[u+.07,h,v+.11],[u+.14,h,v-.06],null,colors(batch,shape.kind,shape.seed)[i%3],1,1,true)
     }
   }
-  if (!onGrass) batch.block(x, pavement, z, 1.15, 0.05, 1.15, 0x7d6b52)
+  if (!onGrass) batch.block(x, pavement, z, 1.1, 0.012, 1.1, 0x5e5140)
   if (shape.kind === 'palm') palm(batch, x, z, shape)
   else if (shape.kind === 'poplar') poplar(batch, x, z, shape, random)
   else broadleaf(batch, x, z, shape, random)

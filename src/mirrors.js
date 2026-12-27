@@ -25,7 +25,7 @@ export function mirrors(scene, vehicle) {
   const rimFinish = new T.MeshStandardMaterial({ color: 0xc9cbcc, roughness: 0.25, metalness: 0.6 })
   const views = Object.entries(layout).map(([name, { size, radius, eye, fov, down, out, pixels }]) => {
     const [w, h] = size
-    const target = new T.WebGLRenderTarget(...pixels, { samples: 4 })
+    const target = new T.WebGLRenderTarget(...pixels, { samples: 4, type: T.HalfFloatType })
     const holder = vehicle.mirrors[name]
     const housing = (width, height, depth, r, material, z) => {
       const part = new T.Mesh(new RoundedBoxGeometry(width, height, depth, 4, r), material)
@@ -37,7 +37,7 @@ export function mirrors(scene, vehicle) {
     holder.add(
       new T.Mesh(
         roundedPane(size, radius),
-        new T.MeshBasicMaterial({ map: target.texture, color: 0xe9eef2, toneMapped: false, fog: false }),
+        new T.MeshBasicMaterial({ map: target.texture, color: 0xe9eef2, fog: false }),
       ),
     )
     const camera = new T.PerspectiveCamera(fov, w / h, 0.06, 3800)
