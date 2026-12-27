@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CACHE = os.path.join(ROOT, 'tools', 'data', '.cache')
 MAP = os.path.join(ROOT, 'public', 'providencia.json')
 DETAIL = os.path.join(ROOT, 'public', 'detalle.json')
-AGENT = 'PaseoProvidencia/1.0'
+AGENT = 'generic-client/1.0'
 SOUTH, WEST, NORTH, EAST = -33.4536, -70.6399, -33.4119, -70.5862
 OVERPASS = 'https://overpass-api.de/api/interpreter'
 

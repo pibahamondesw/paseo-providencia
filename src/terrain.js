@@ -63,10 +63,15 @@ export function riverChannel(path) {
           b = section(Math.min(t + 26, cuts[i]))
         const strip = (u, v, h, k, color) =>
           batch.face(pt(a, u, h), pt(b, u, h), pt(b, v, k), pt(a, v, k), color, 1, 1, h === k)
-        strip(-0.86, 0.86, -5.25, -5.25, 0x4596a2)
+        const shore = (s, side) => side * (0.65 + 0.085 * Math.sin(s.t * 0.038 + side) + 0.055 * Math.cos(s.t * 0.094))
+        const water = (s, side) => pt(s, shore(s, side), -5.25)
+        batch.face(water(a, -1), water(b, -1), water(b, 1), water(a, 1), 0x88735b, 1, 1, true, [t, b.t])
         for (const side of [-1, 1]) {
-          strip(0.86 * side, 0.97 * side, -5.25, -4.46, 0x887765)
-          strip(0.97 * side, side, -4.46, -0.16, 0xac9781)
+          batch.face(water(a, side), water(b, side), pt(b, 0.87 * side, -4.89), pt(a, 0.87 * side, -4.89), 0x958675)
+          strip(0.87 * side, 0.96 * side, -4.89, -4.45, 0x746957)
+          strip(0.96 * side, 0.97 * side, -4.45, -3.65, 0x68594b)
+
+          strip(0.97 * side, side, -3.65, -0.16, 0xa5937e)
           strip(side, side, -0.18, -0.04, 0xc1ab92)
           strip(side, 1.045 * side, -0.04, -0.04, 0xe4ccaa)
           strip(1.045 * side, 1.045 * side, -0.04, -0.22, 0xc1ab92)

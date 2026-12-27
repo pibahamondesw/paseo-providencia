@@ -54,9 +54,9 @@ El [código original usa la licencia MIT](LICENSE). Los datos y las dependencias
 - [Calles](public/providencia.json) y [entorno](public/detalle.json) de [© colaboradores de OpenStreetMap](https://www.openstreetmap.org/copyright), bajo [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Extracto vial vía [BBBike](https://extract.bbbike.org/).
 - El parque Inés de Suárez, Los Jardines de Providencia y la Escuela de Carabineros usan senderos, rejas, lagunas y árboles de OpenStreetMap. Las fachadas y el mobiliario son aproximaciones, con fotos de [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Parque_In%C3%A9s_de_Su%C3%A1rez) solo como referencia visual.
 - Las bencineras, sus marcas y sus techos provienen de OpenStreetMap vía Overpass. El trazado de accesos, surtidores y letreros es aproximado, los precios son referenciales y las fotos de [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Copec) se usaron solo como referencia visual.
-- Los accesos al Metro provienen de OpenStreetMap vía Overpass.
+- Los accesos al Metro y las pistas solo bus provienen de OpenStreetMap vía Overpass.
 - Los edificios que faltan en OpenStreetMap se completaron con [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) (ODbL 1.0), descartando los que se superponen con edificios, calles, el río o parques.
 - Las alturas faltantes se estimaron con la mediana de [Google Open Buildings 2.5D Temporal](https://sites.research.google/gr/open-buildings/temporal/) de 2023 dentro de cada edificio, redondeada a pisos de 3,2 m (ODbL 1.0). Las fachadas son aproximadas. Los colegios y centros de salud provienen de OpenStreetMap vía Overpass.
 - El entorno contiene datos modificados de Copernicus Sentinel-2, 2026.
-- [Elevaciones](src/elevation.json) y [perfil de la cordillera](src/relief.json) derivados de [Terrain Tiles de Tilezen](https://registry.opendata.aws/terrain-tiles/).
+- [Elevaciones](src/elevation.json) y [perfil de la cordillera](public/relief.bin) derivados de [Terrain Tiles de Tilezen](https://registry.opendata.aws/terrain-tiles/).
 - [Licencias de Three.js y DM Sans](public/credits.txt).

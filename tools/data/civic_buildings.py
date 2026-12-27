@@ -140,6 +140,8 @@ def main():
     for i, (name, kind) in detail['institutions'].items():
         if int(i) not in found or not found[int(i)][0]:
             found[int(i)] = [name, 'school' if kind == 6 else 'clinic']
+    if found.get(14046) == ['Teatro San Ginés', 'theatre'] and 14048 not in found:
+        found[14048] = found.pop(14046)
     detail['civic'] = {str(i): value for i, value in sorted(found.items())}
     print(Counter(kind for _, kind in found.values()), sum(bool(name) for name, _ in found.values()), 'con nombre')
     if '--write' in sys.argv:
