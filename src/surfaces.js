@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { randomSource } from './drive.js'
+import { shelter, roofMask } from './rain.js'
 import { metroSize } from './places.js'
 import { atmosphere, downpour, mirroredSky, streetMirror, wetness, windowClock } from './atmosphere.js'
+import { windowLighting } from './facades.js'
 import { interiorShare } from './vitrines.js'
 
 const smooth = (t) => t * t * (3 - 2 * t)
@@ -93,11 +95,14 @@ const groundTexture = {
     vec4 middle=texture2D(grain,soaked.xz*.083);
     vec4 close=texture2D(grain,soaked.xz*.71);
     float stones=texture2D(grain,soaked.xz*2.3).r;
-    float tracks=exp(-pow((fract(laneway.y)-.24)*8.,2.))+exp(-pow((fract(laneway.y)-.76)*8.,2.));
-    float oil=exp(-pow((fract(laneway.y)-.5)*7.,2.))*smoothstep(.4,.75,middle.a);
+    float rut=(abs(fract(laneway.y)-.5)-.26)*8.;
+    float centre=(fract(laneway.y)-.5)*7.;
+    float tracks=exp(-rut*rut);
+    float oil=exp(-centre*centre)*smoothstep(.4,.75,middle.a);
     float slab=step(.2,vColor.r),cobbled=step(32.,laneway.y);
-    diffuseColor.rgb*=.72+.3*broad.a+.2*middle.g+.2*(close.r-.5)+.34*(stones-.5);
-    diffuseColor.rgb*=1.-mix(clamp(laneway.x,0.,1.),.8,slab)*(.12*tracks+.16*oil);
+    float grit=.23*(middle.r-.5)+.25*(close.r-.5)+.32*(stones-.5);
+    diffuseColor.rgb*=.97+.38*(broad.a-.5)+.28*(middle.g-.5)+grit*(1.+.42*night);
+    diffuseColor.rgb*=1.-mix(clamp(laneway.x,0.,1.),.8,slab)*(.15*tracks+.19*oil);
     if(slab>.5){
       vec2 joint=abs(fract(laneway+.5)-.5)*vec2(4.2,3.2);
       float gap=min(joint.x,joint.y),blur=max(fwidth(gap),.004);
@@ -108,14 +113,14 @@ const groundTexture = {
       diffuseColor.rgb*=1.-.42*middle.b*step(${crackOnset.slab.toFixed(2)},tint);
     }
     if(cobbled>.5){
-      vec2 sett=vec2(laneway.y*22.,laneway.x/.125);
+      vec2 sett=vec2((laneway.y-64.)*15.,laneway.x/.13);
       sett.x+=.5*mod(floor(sett.y),2.)+(middle.g-.5)*.5;
       vec2 rim=.5-abs(fract(sett)-.5);
       float blur=max(fwidth(sett.y),.02),seen=min(1.,.5/blur);
       float crown=smoothstep(0.,.2+blur,min(rim.x*1.6,rim.y));
       float stone=fract(sin(dot(floor(sett),vec2(41.3,289.1)))*9871.3);
-      float patched=smoothstep(.62,.66,broad.a);
-      vec3 cobble=diffuseColor.rgb*vec3(1.42,1.36,1.26)*mix(1.,(.5+.55*crown)*(.72+.6*stone),seen);
+      float patched=smoothstep(.69,.74,broad.a);
+      vec3 cobble=diffuseColor.rgb*vec3(1.95,1.88,1.73)*mix(1.,(.5+.55*crown)*(.72+.6*stone),seen);
       diffuseColor.rgb=mix(cobble,diffuseColor.rgb*.95,patched);
     }
     float weathered=${between(crackOnset.weathered, 'broad.a')}*${between(crackOnset.district, 'texture2D(grain,soaked.zx*.0071).a')};
@@ -127,8 +132,15 @@ const groundTexture = {
       vec4 middle=texture2D(grain,soaked.xz*.13);
       vec4 close=texture2D(grain,soaked.xz*.83);
       verdure=smoothstep(.015,.11,vColor.g-max(vColor.r,vColor.b));
-      vec3 lawn=diffuseColor.rgb*(.3+.55*close.g+.5*close.r*close.g+.3*(middle.a-.5));
-      lawn=mix(lawn,lawn*vec3(1.28,1.02,.78),smoothstep(.42,.72,broad.a));
+      vec3 lawn=diffuseColor.rgb;
+      if(verdure>0.){
+        vec2 grassUV=mat2(.81,.586,-.586,.81)*soaked.xz;
+        vec4 tufts=texture2D(grain,grassUV*vec2(1.47,.74)+.38*middle.ag);
+        float blades=texture2D(grain,grassUV*vec2(4.3,1.8)).r;
+        lawn*=(.32+.38*close.g+.3*tufts.g+.27*(middle.a-.5)+.52*(blades-.5)+.31*(tufts.r-.5));
+        lawn*=mix(vec3(.84,.93,.95),vec3(1.14,1.06,.88),smoothstep(.25,.78,middle.g*.6+broad.g*.4));
+        lawn=mix(lawn,lawn*vec3(1.28,1.02,.78),smoothstep(.42,.72,broad.a));
+      }
       vec3 paved=diffuseColor.rgb*(.76+.24*middle.g+.12*broad.a+.16*(close.r-.5));
       paved*=1.-.14*middle.b*smoothstep(.76,.84,broad.a);
       paved*=1.-.18*smoothstep(.6,.78,middle.a);
@@ -195,7 +207,18 @@ const streetReflection = `
   }`
 
 const puddles = `
-  if(wet>.01 && outward.y>.5 && soaked.y<900.){
+  if(laneway.x < -1.5 && laneway.x >= -3.01){
+    vec2 flow=vec2(laneway.x*24.,laneway.y-windowClock*3.1);
+    vec4 swell=texture2D(grain,flow*vec2(.22,.046));
+    vec4 crest=texture2D(grain,flow*vec2(.58,.12)+swell.ga*.18+windowClock*.043);
+    float edge=abs(laneway.x+2.5)*2.;
+    float froth=smoothstep(.67,.88,crest.g*.5+swell.a*.48+.19*edge*edge);
+    vec3 eye=normalize(cameraPosition-soaked);
+    vec3 wave=normalize(vec3((crest.g-.5)*.55,1.,(swell.g-.5)*.45));
+    vec3 waterSky=mirroredSky(reflect(-eye,wave));
+    outgoingLight=mix(outgoingLight*(.65+.64*swell.g),waterSky,.13+.46*pow(1.-saturate(dot(eye,wave)),4.));
+    outgoingLight=mix(outgoingLight,horizon*.82,froth*.78);
+  }else if(wet>.01 && outward.y>.92 && cameraPosition.y>soaked.y && !sheltered(soaked)){
     vec3 sight=cameraPosition-soaked;
     float away=length(sight);
     sight/=away;
@@ -228,12 +251,32 @@ const stairwells = `
     if(abs(dot(away,pit.zw))<${metroSize.halfLength.toFixed(2)} && abs(dot(away,vec2(-pit.w,pit.z)))<${metroSize.halfWidth.toFixed(2)})discard;
   }`
 
-export function groundSurface(kind) {
+const streetLights = (ambient, lamplight) => `
+  if(night>.001 && outward.y>.5){
+    float light=texture2D(streetLight,(soaked.xz-lightOrigin.xy)*lightOrigin.z).r;
+    outgoingLight+=diffuseColor.rgb*night*(vec3(.95,.96,1.)*${ambient.toFixed(2)}+vec3(1.,.79,.53)*${lamplight.toFixed(2)}*light);
+  }`
+const asphaltLights = streetLights(0.42, 2.7)
+const pavingLights = streetLights(0.2, 1.35)
+
+export function litPaint(shader, lighting) {
+  Object.assign(shader.uniforms, lighting.uniforms)
+  shader.vertexShader =
+    'varying vec3 soaked;varying vec3 outward;\n' +
+    shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nsoaked=(modelMatrix*vec4(position,1.)).xyz;outward=abs(normal);')
+  shader.fragmentShader =
+    'varying vec3 soaked;varying vec3 outward;uniform sampler2D streetLight;uniform vec3 lightOrigin;uniform float night;\n' +
+    shader.fragmentShader.replace('#include <opaque_fragment>', `${asphaltLights}\n#include <opaque_fragment>`)
+}
+
+export function groundSurface(kind, lighting) {
   return {
     key: () => 'ground ' + kind,
     compile(shader) {
       shareUniforms(shader)
       Object.assign(shader.uniforms, {
+        ...lighting.uniforms,
+        ...shelter,
         openPits,
         downpour,
         mirrorImage: streetMirror.image,
@@ -249,13 +292,14 @@ export function groundSurface(kind) {
         )
       shader.fragmentShader =
         `varying vec3 soaked;varying vec3 outward;varying vec2 laneway;
+        uniform sampler2D streetLight;uniform vec3 lightOrigin;uniform float night;
         uniform sampler2D grain;uniform float wet;uniform float windowClock;uniform float downpour;uniform float capturing;uniform vec4 openPits[${openPits.value.length}];
-        ${mirroredSky}${rainRings}${streetReflection}
+        ${roofMask}${mirroredSky}${rainRings}${streetReflection}
 ` +
         shader.fragmentShader
           .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${unseenFromBelow}\n${kind === 'mixed' ? stairwells : ''}`)
           .replace('#include <color_fragment>', `#include <color_fragment>\nfloat verdure=0.;\n${groundTexture[kind]}`)
-          .replace('#include <opaque_fragment>', `${kind === 'asphalt' ? neutralShade + sheen : ''}\n${puddles}\n#include <opaque_fragment>`)
+          .replace('#include <opaque_fragment>', `${kind === 'asphalt' ? neutralShade + sheen : ''}\n${kind === 'asphalt' ? asphaltLights : pavingLights}\n${puddles}\n#include <opaque_fragment>`)
     },
   }
 }
@@ -274,8 +318,8 @@ export function glazedSurface(facades, shine) {
         )
       shader.fragmentShader =
         `varying vec3 soaked;varying vec2 storey;uniform highp sampler2DArray facades;
-        uniform sampler2D grain;uniform float windowClock;
-        float windowHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+        uniform sampler2D grain;
+        ${windowLighting}
         ${mirroredSky}` +
         shader.fragmentShader
           .replace(
@@ -291,16 +335,13 @@ export function glazedSurface(facades, shine) {
           .replace(
             '#include <emissivemap_fragment>',
             `vec2 room=floor(storey);
-            float habit=windowHash(room);
-            float change=floor(windowClock/(24.0+habit*50.0)+habit*9.0);
-            vec3 lamp=mix(vec3(1.,.68,.32),vec3(.62,.8,1.),step(.82,windowHash(room+5.)))*(.45+.55*fract(storey.y))*(.3+facade.rgb*1.1);
-            totalEmissiveRadiance*=lamp*pane*step(.6,windowHash(room+change*3.17));`,
+            totalEmissiveRadiance*=roomLight(storey,facade);`,
           )
           .replace(
             '#include <opaque_fragment>',
             `if(pane>.01){
               vec3 sight=normalize(cameraPosition-soaked);
-              vec3 tilt=vec3(habit-.5,windowHash(room+7.)-.5,windowHash(room+3.)-.5)*.045;
+              vec3 tilt=(windowHash(room)-.5)*.026;
               vec3 face=normalize(worldward(normal)+tilt);
               float fresnel=pow(1.-saturate(dot(sight,face)),4.);
               outgoingLight=mix(outgoingLight,mirroredSky(reflect(-sight,face)),pane*min(.92,${shine.toFixed(2)}+.7*fresnel));

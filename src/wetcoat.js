@@ -1,4 +1,4 @@
-import { atmosphere, softenReflection, wetness, windowClock } from './atmosphere.js'
+import { atmosphere, softenReflection, windowClock } from './atmosphere.js'
 
 const beading = `
   if(wet>.02){
@@ -27,9 +27,11 @@ const beading = `
     }
   }`
 
-export function wetCoat(shader) {
+export const ownCoat = { value: 0 }
+
+export function wetCoat(shader, rain = ownCoat) {
   softenReflection(shader)
-  Object.assign(shader.uniforms, { wet: wetness, windowClock, horizon: atmosphere.horizon })
+  Object.assign(shader.uniforms, { wet: rain, windowClock, horizon: atmosphere.horizon })
   shader.vertexShader =
     'varying vec3 coatSpot;varying vec3 coatFacing;\n' +
     shader.vertexShader.replace('#include <project_vertex>', 'coatSpot=transformed;coatFacing=normal;\n#include <project_vertex>')

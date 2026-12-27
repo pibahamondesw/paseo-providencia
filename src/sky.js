@@ -1,54 +1,9 @@
-import relief from './relief.json' with {type:'json'}
 import { elevation } from './terrain.js'
 import * as T from 'three'
 import { brightenAtmosphere } from './atmosphere.js'
-import { clamp, lerp, randomSource } from './drive.js'
-
-function mountains(radius, profile, seed, base, snowLine) {
-  const random = randomSource(seed)
-  const count = profile.length
-  const positions = [],
-    colors = []
-  const rows = []
-  const face = (p, q, r) => {
-    const light = q
-      .clone()
-      .sub(p)
-      .cross(r.clone().sub(p))
-      .normalize()
-      .dot(new T.Vector3(0.75, 0.5, -0.3))
-    const color = new T.Color(p.altitude > snowLine + random() * 370 ? 0xfffaf5 : base)
-    color.lerp(new T.Color(0xffe2c7), Math.max(0, light) * 0.47)
-    color.lerp(new T.Color(0x616da1), Math.max(0, -light) * 0.48)
-    for (const v of [p, q, r]) {
-      const c = color.clone().lerp(new T.Color(0xffecd4), Math.max(0, 0.73 - (v.y / radius) * 4))
-      positions.push(...v.toArray())
-      colors.push(...c.toArray())
-    }
-  }
-  for (let j = 0; j < 10; j++) {
-    const row = profile.map(([altitude,range], i) => {
-      const a = ((i + (j?random()*.6:0)) * 2 * Math.PI) / count
-      const r = radius * (1 - j * 0.037 + random() * 0.05 + 0.05 * Math.sin(i * 0.74))
-      const h=lerp((altitude-617)/range*1.26,-.043,j/9)
-      const vertex=new T.Vector3(r*Math.sin(a),r*h,-r*Math.cos(a))
-      vertex.altitude=lerp(altitude,500,j/9)
-      return vertex
-    })
-    rows.push(row)
-    if (!j) continue
-    for (let i = 0; i < count; i++) {
-      const k = (i + 1) % count,
-        prev = rows[j - 1]
-      face(prev[i], row[i], row[k])
-      face(prev[i], row[k], prev[k])
-    }
-  }
-  const geometry = new T.BufferGeometry()
-  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  return new T.Mesh(geometry, new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide, fog: false }))
-}
+import { cordillera } from './cordillera.js'
+import { clamp, lerp } from './drive.js'
+import { towersThroughHaze } from './haze.js'
 
 const moods = [
   {
@@ -59,7 +14,6 @@ const moods = [
     sky: 0x7888b4,
     ground: 0x5a5254,
     fill: 1.1,
-    ridge: 0x1c2750,
   },
   {
     at: -0.08,
@@ -69,7 +23,6 @@ const moods = [
     sky: 0x9094b4,
     ground: 0x665c5c,
     fill: 1.15,
-    ridge: 0x45406e,
   },
   {
     at: 0.03,
@@ -79,7 +32,6 @@ const moods = [
     sky: 0xcbbcc2,
     ground: 0xb58d84,
     fill: 1.5,
-    ridge: 0xc98f92,
   },
   {
     at: 0.2,
@@ -89,7 +41,6 @@ const moods = [
     sky: 0xdfe3ea,
     ground: 0xb8a08c,
     fill: 1.85,
-    ridge: 0xffe2cf,
   },
   {
     at: 0.5,
@@ -99,16 +50,14 @@ const moods = [
     sky: 0xdce6f0,
     ground: 0xb3a694,
     fill: 2.05,
-    ridge: 0xffffff,
   },
 ]
-const tones = ['fog', 'sun', 'sky', 'ground', 'ridge']
+const tones = ['fog', 'sun', 'sky', 'ground']
 for (const mood of moods) for (const tone of tones) mood[tone] = new T.Color(mood[tone])
 const overcast = {
   fog: new T.Color(0xaeb7c1),
   sky: new T.Color(0xd9e2ea),
   ground: new T.Color(0x9c9da6),
-  ridge: new T.Color(0x97a1ad),
 }
 
 function readMood(height, out) {
@@ -205,7 +154,8 @@ export function steadyShadow() {
   }
 }
 
-export function landscape(scene) {
+export function landscape(scene, relief) {
+  towersThroughHaze()
   const sky = new T.Mesh(
     new T.SphereGeometry(3300, 48, 32),
     new T.ShaderMaterial({
@@ -222,15 +172,8 @@ export function landscape(scene) {
     }),
   )
   sky.renderOrder = -1
-  let season
-  function setSeason(value){
-    if(season===value)return
-    season=value
-    for(const mesh of sky.children){mesh.geometry.dispose();mesh.material.dispose()}
-    sky.clear()
-    const snowLine=[0,4350,3350,2140,2960][value]
-    sky.add(mountains(2600,relief[1],33,0x8892af,snowLine),mountains(1530,relief[0],15,0x6e7a92,snowLine))
-  }
+  const andes = cordillera(relief)
+  scene.add(andes.mesh)
   scene.add(sky)
   scene.fog = new T.FogExp2(0xffead3, 0.0068)
   const sun = new T.DirectionalLight(0xffebc9, 2.35)
@@ -241,14 +184,13 @@ export function landscape(scene) {
   sun.shadow.bias = -0.00025
   sun.shadow.radius = 2
   const ambient = new T.HemisphereLight(0xfffaff, 0xdad5e6, 1.85)
-  const beams = new T.SpotLight(0xffedca, 0, 52, 0.48, 0.74, 1.23)
+  const beams = new T.SpotLight(0xffedca, 0, 52, 0.52, 1, 1.23)
   scene.add(sun, sun.target, ambient, beams, beams.target)
   const mood = {
     fog: new T.Color(),
     sun: new T.Color(),
     sky: new T.Color(),
     ground: new T.Color(),
-    ridge: new T.Color(),
     power: 1,
     fill: 1,
   }
@@ -256,7 +198,6 @@ export function landscape(scene) {
   const settle = steadyShadow()
   const { uniforms } = sky.material
   return ({ x, z, dx, dz }, weather) => {
-    setSeason(weather.currentSeason??1)
     const { sun: at, clouds, rain, dark, daylight,smog=0 } = weather
     readMood(at.y, mood)
     const grey = clouds * 0.75 * (0.25 + 0.75 * daylight)
@@ -274,14 +215,8 @@ export function landscape(scene) {
     ambient.color.copy(mood.sky)
     ambient.groundColor.copy(mood.ground)
     ambient.intensity = mood.fill * (1 + clouds * 0.12 * daylight)
-    for (const ridge of sky.children){
-      ridge.material.color.copy(mood.ridge)
-      ridge.material.transparent=true
-      ridge.material.opacity=Math.max(.045,1-smog-rain*.89)
-      ridge.material.depthWrite=false
-      ridge.renderOrder=ridge===sky.children[0]?-3:-2
-    }
-    beams.intensity = dark * 170
+    andes.update(mood.fog, weather)
+    beams.intensity = dark * 230
     const y = elevation(x, z)
     beams.position.set(x + dx * 1.96, y + 0.87, z + dz * 1.96)
     beams.target.position.set(x + dx * 17, y, z + dz * 17)
