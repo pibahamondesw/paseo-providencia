@@ -1,4 +1,7 @@
+import { randomSource } from './drive.js'
 import { pavement } from './terrain.js'
+import { conifer, palm } from './evergreens.js'
+import { limb } from './limb.js'
 
 const foliage = {
   plane: [0x659239, 0x91b644, 0xb4cb53],
@@ -43,35 +46,6 @@ export function treeShape(seed, clearance) {
   }
 }
 
-function limb(batch, [ax, ay, az], [bx, by, bz], bottom, top, color, sides = 5) {
-  const ring = (x, y, z, radius) =>
-    Array.from({ length: sides }, (_, i) => {
-      const a = (i / sides) * Math.PI * 2
-      return [x + Math.sin(a) * radius, y, z + Math.cos(a) * radius]
-    })
-  const low = ring(ax, ay, az, bottom),
-    high = ring(bx, by, bz, top)
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides
-    batch.face(low[i], low[j], high[j], high[i], color)
-  }
-}
-
-function palm(batch, x, z, { height, crown, girth, seed }) {
-  const lean = (fraction(seed * 5.1) - 0.5) * 0.7
-  const middle = [x + lean * 0.3, height * 0.5, z],
-    top = [x + lean, height, z]
-  limb(batch, [x, 0, z], middle, girth * 1.5, girth, 0x8c7459)
-  limb(batch, middle, top, girth, girth * 0.75, 0x9c8466)
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + seed
-    const at = (d, y, side) => [top[0] + Math.cos(a + side) * d, height + y, z + Math.sin(a + side) * d]
-    const color = i % 2 ? 0x4c8a4a : 0x66a04f
-    batch.face(at(0.08, 0.05, 0), at(crown * 0.55, 0.5, 0.2), at(crown * 0.55, 0.5, -0.2), null, color)
-    batch.face(at(crown * 0.55, 0.5, 0.2), at(crown, -0.35, 0), at(crown * 0.55, 0.5, -0.2), null, color)
-  }
-}
-
 function colors(batch,kind,seed){
   if(kind==='quillay')return foliage[kind]
   switch(batch.season){
@@ -108,6 +82,28 @@ function broadleaf(batch, x, z, shape, random) {
   const fork = [x + Math.cos(angle) * bend, forkAt, z + Math.sin(angle) * bend]
   if (kind === 'oak' || kind === 'plane') limb(batch, [x, 0, z], [x, 0.4, z], girth * 1.9, girth * 1.1, dark)
   limb(batch, [x, 0, z], fork, girth * 1.15, girth * 0.82, tone)
+  if (batch.season === 3 && kind !== 'quillay' && seed % 1 < 0.72) {
+    const branch = randomSource(Math.floor(seed * 1e6))
+    function grow(base, heading, reach, rise, radius, depth) {
+      const bend = heading + (branch() - 0.5) * 1.35
+      const end = [base[0] + Math.cos(bend) * reach, base[1] + rise, base[2] + Math.sin(bend) * reach]
+      limb(batch, base, end, radius, radius * (depth ? 0.63 : 0.12), depth > 1 ? dark : tone, depth > 1 ? 4 : 3)
+      if (!depth) return
+      grow(end, bend, reach * (0.44 + branch() * 0.48), rise * (0.55 + branch() * 0.36), radius * 0.64, depth - 1)
+      const split = 0.45 + branch() * 0.5
+      const spur = base.map((v, i) => v + split * (end[i] - v))
+      grow(spur, bend + (branch() < 0.5 ? -1 : 1) * (0.7 + branch()), reach * 0.76 + 0.16, rise * (0.32 + branch() * 0.65), radius * 0.54, depth - 1)
+    }
+    const tall = height - forkAt + crown
+    const elbow = [fork[0] + 0.14 * Math.cos(angle), forkAt + tall * 0.19, fork[2] + 0.14 * Math.sin(angle)]
+    limb(batch, fork, elbow, girth * 0.85, girth * 0.6, tone)
+    for (let i = 0; i < 5; i++) {
+      const spread = i < 2 ? 0.46 + branch() * 0.22 : 0.13 + branch() * 0.28
+      const rise = tall * (i < 2 ? 0.12 + branch() * 0.15 : 0.26 + branch() * 0.12)
+      grow(i < 2 ? fork : elbow, angle + i * 2.4, crown * spread, rise, girth * (0.34 + branch() * 0.21), 3)
+    }
+    return
+  }
   const branches = kind === 'acacia' ? 2 : 3
   const spread = crown * 0.5
   for (let i = 0; i < branches; i++) {
@@ -116,15 +112,6 @@ function broadleaf(batch, x, z, shape, random) {
     limb(batch, fork, tip, girth * 0.62, girth * 0.28, i % 2 ? dark : tone, 4)
   }
   const palette = colors(batch,kind,seed)
-  if(batch.season===3&&kind!=='quillay'&&seed%1<.72){
-    for(let i=0;i<7;i++){
-      const a=angle+i*2.4
-      const start=[x+Math.cos(a)*spread*.33,height*.76,z+Math.sin(a)*spread*.33]
-      limb(batch,fork,start,girth*.42,girth*.3,dark,4)
-      limb(batch,start,[x+Math.cos(a)*spread*1.5,height+crown*.8,z+Math.sin(a)*spread*1.5],girth*.32,.012,tone,4)
-    }
-    return
-  }
   const flat = kind === 'acacia' ? 0.5 : 1
   batch.leaves(x, height + crown * 0.15, z, crown * 0.95, palette[0], random)
   for (let i = 0; i < 4; i++) {
@@ -142,7 +129,7 @@ function broadleaf(batch, x, z, shape, random) {
 }
 
 export function drawTree(batch, { x, z, shape, onGrass }, random) {
-  if(batch.season===2&&shape.kind!=='palm'&&shape.kind!=='quillay'){
+  if(batch.season===2&&!['palm','quillay','conifer'].includes(shape.kind)){
     for(let i=0;i<16;i++){
       const a=i*2.4+shape.seed,r=.5+i*.094
       const u=x+Math.cos(a)*r,v=z+Math.sin(a)*r,h=(onGrass?.113:pavement)+.009
@@ -151,6 +138,7 @@ export function drawTree(batch, { x, z, shape, onGrass }, random) {
   }
   if (!onGrass) batch.block(x, pavement, z, 1.1, 0.012, 1.1, 0x5e5140)
   if (shape.kind === 'palm') palm(batch, x, z, shape)
+  else if (shape.kind === 'conifer') conifer(batch, x, z, shape)
   else if (shape.kind === 'poplar') poplar(batch, x, z, shape, random)
   else broadleaf(batch, x, z, shape, random)
 }

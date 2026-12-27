@@ -41,29 +41,6 @@ function trail(batch, path) {
   }
 }
 
-function conifer(batch, { x, z, seed }) {
-  const height = 5 + seed * 3.5
-  batch.block(x, 0, z, 0.3, height * 0.4, 0.3, 0x6b4a37)
-  for (let level = 0; level < 4; level++) {
-    const y = height * (0.22 + level * 0.2),
-      radius = 1.75 - level * 0.38
-    const ring = Array.from({ length: 7 }, (_, i) => [
-      x + Math.sin((i * Math.PI * 2) / 7 + level) * radius,
-      y,
-      z + Math.cos((i * Math.PI * 2) / 7 + level) * radius,
-    ])
-    ring.forEach((p, i) =>
-      batch.face(
-        p,
-        ring[(i + 1) % 7],
-        [x, y + height * 0.34, z],
-        null,
-        [0x2f6650, 0x3b7a5b, 0x468a62, 0x569a68][level],
-      ),
-    )
-  }
-}
-
 function flowerbed(batch, { x, z, seed }, random) {
   const color = petals[Math.floor(seed * 5)]
   batch.disk(x, z, 1.05, 0.135, 0x6f5138)
@@ -213,10 +190,7 @@ export function drawGarden(garden, batches, random) {
     solid.disk(plaza.x, plaza.z, plaza.radius * 0.6, 0.152, 0xcdb894)
     plazaCentres[plaza.kind](solid, plaza, random)
   }
-  for (const item of garden.trees) {
-    if (item.conifer) conifer(solid, item)
-    else drawTree(solid, item, random)
-  }
+  for (const item of garden.trees) drawTree(solid, item, random)
   for (const { x, z, seed } of garden.bushes)
     for (let i = 0; i < 3; i++)
       solid.leaves(
