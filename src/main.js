@@ -9,17 +9,20 @@ import { navigation, scheduleOffset } from './navigation.js'
 import { streetRules } from './rules.js'
 import { traffic } from './traffic.js'
 import { neighborhood } from './neighborhood.js'
-import { along, point } from './rules.js'
+import { along, distance, point } from './rules.js'
 import { drive, angle, spawn, streetNetwork, perspective } from './drive.js'
 import { mirrors } from './mirrors.js'
 import { beetle } from './beetle.js'
 import { cityPlaces } from './places.js'
 import { city } from './city.js'
+import { skyline } from './skyline.js'
 import { skidmarks } from './skidmarks.js'
 import { landscape } from './sky.js'
 import { hud, controls } from './hud.js'
 import { climate } from './climate.js'
-import { rainfall } from './rain.js'
+import { ownCoat } from './wetcoat.js'
+import { underCanopy } from './stations.js'
+import { rainfall, setShelter } from './rain.js'
 import { steadyShadowFilter } from './shadows.js'
 import { wetStreets } from './reflection.js'
 import { droplets } from './droplets.js'
@@ -42,12 +45,12 @@ import { examReport } from './outing.js'
 import { profileStore } from './profiles.js'
 
 async function start() {
-  const [data, detail] = await Promise.all(
-    ['providencia.json', 'detalle.json'].map((file) =>
-      fetch(import.meta.env.BASE_URL + file).then((r) => r.json()),
-    ),
-  )
-  const network = streetNetwork(data.roads)
+  const fetchFile = (file) => fetch(import.meta.env.BASE_URL + file)
+  const [data, detail, relief] = await Promise.all([
+    ...['providencia.json', 'detalle.json'].map((file) => fetchFile(file).then((r) => r.json())),
+    fetchFile('relief.bin').then((r) => r.arrayBuffer()),
+  ])
+  const network = streetNetwork(data.roads, detail.busLanes)
   const car = spawn(network)
   const profiles = profileStore()
   const storage = profiles.storageKey()
@@ -57,10 +60,12 @@ async function start() {
   } catch {}
   if (saved?.position && network.nearest(saved.position.x, saved.position.z)?.edge < 250)
     Object.assign(car, saved.position)
-  const rules = streetRules(network, data.marks)
+  const rules = streetRules(network, data.marks, detail.leftTurns)
   rules.stops = busStops(network, rules.routes, data.busStops)
   const places = cityPlaces(data, network, detail)
   const world = traffic(network, rules, data.playgrounds, car, places)
+  rules.isFree = world.isFree
+  rules.isClear = world.isClear
   let session = practice(car, saved ?? {})
   let gps = navigation(network, rules, car, session.score, saved?.stage, null, scheduleOffset(saved))
   let day = null
@@ -321,8 +326,9 @@ async function start() {
   scene.add(vehicle.group)
   const garage = serviceGarage(scene)
   const reflect = mirrors(scene, vehicle)
-  const light = landscape(scene)
+  const light = landscape(scene, relief)
   const load = city(scene, data, network, places, detail)
+  const farCity = skyline(scene, places.towers, load.facades)
   const showLandmarks = landmarks(scene, detail.art, network)
   namePlates(scene, places, elevation)
   stationSigns(scene, places.stations, elevation)
@@ -362,7 +368,7 @@ async function start() {
     return glance
   }
 
-  const refuelShot = ({ phase }) => ({ behind: -5.3, aside: phase === 'greet' ? -1 : 0.75, height: 1.9, ahead: 0.2, beside: phase === 'greet' ? -0.5 : 0.75, gaze: 0.9 })
+  const refuelShot = ({ side }) => ({ behind: -3.65, aside: side * 0.81, height: 2.57, ahead: 0.5, beside: side * 1.05, gaze: 0.95 })
   const stage = new T.PerspectiveCamera()
   let directed = 0
   const shots = {
@@ -422,6 +428,7 @@ async function start() {
     const before = { x: car.x, z: car.z }
     if (race) dt = race.tick(dt)
     weather.update(elapsed, !!race)
+    network.updateBusLanes(race ? 22 : weather.hour)
     car.wet = weather.wet
     reflectionLevel.value = 1 - weather.dark * 0.75
     world.goal=gps.trip.target
@@ -456,9 +463,14 @@ async function start() {
     car.washing=input.keys.has('KeyK')
     car.defrost=input.keys.has('KeyU')
     car.honking=input.keys.has('KeyH')&&!duty?.desk.service.siren
+    const nearbyRoof = world.forecourt.nearby().find((station) => distance(car, station) < 45)
+    setShelter(nearbyRoof)
+    const sheltered = nearbyRoof && underCanopy(nearbyRoof, car)
+    const rain = sheltered ? 0 : weather.rain
+    ownCoat.value = sheltered ? Math.max(0, ownCoat.value - elapsed * 0.08) : weather.wet
     const look = {
       dark: weather.dark,
-      rain: weather.rain,
+      rain,
       passengerDoor: doorOpening(gps.trip),
       driverOpen: collection?.open ?? 0,
       time: world.time,
@@ -481,6 +493,7 @@ async function start() {
     }
     garage.showOnly(showing)
     load(car, weather)
+    farCity(car, weather.dark)
     light(car, weather)
     openStairwells(car)
     showLandmarks(car, weather, world.time)
@@ -515,8 +528,8 @@ async function start() {
     animate(car, gps.trip, view === 0 ? camera.position : null, collection, view === 1)
     pour(camera, weather, elapsed)
     splash(camera, weather, elapsed)
-    beadWater(duty ? garage.get(car.service).shell : vehicle.shell, car, weather, elapsed)
-    reflect(renderer, car, view === 1 && !back, now)
+    beadWater(duty ? garage.get(car.service).shell : vehicle.shell, car, { rain, dark: weather.dark }, elapsed)
+    reflect(renderer, car, view === 1 && !back, camera, load.sketched)
     reflectStreet(renderer, camera, car, weather.wet)
     renderer.render(scene, camera)
     drawHud(car, view, back, now, world, session.state, gps.trip, weather, duty?.desk)

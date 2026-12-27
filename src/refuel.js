@@ -5,7 +5,7 @@ import { pavement } from './terrain.js'
 
 export const tankLiters = 40
 const flow = 9
-const filler = { t: 1.02, o: 0.86 }
+const filler = { t: 1.02, o: 0.87 }
 const phases = [
   ['greet', 2.6],
   ['nozzle', 1.7],
@@ -48,14 +48,16 @@ const facing = (from, to) => Math.atan2(to.x - from.x, from.z - to.z)
 function choreography(bay, car) {
   const frame = { x: car.x, z: car.z, dx: Math.sin(car.yaw), dz: -Math.cos(car.yaw) }
   const pumpSide = Math.sign(across(frame, bay.pump)) || 1
-  const dispenser = point(frame, along(frame, bay.pump) - 0.95, across(frame, bay.pump) - pumpSide * 0.45)
+  const clearance = Math.max(1.28, Math.abs(across(frame, bay.pump)) - 0.78)
+  const dispenser = point(frame, along(frame, bay.pump) - 0.42, pumpSide * clearance)
   const pumpFrame = { ...bay.pump, dx: bay.dx, dz: bay.dz }
   const outlet = point(pumpFrame, -0.35, Math.sign(across(pumpFrame, bay)) * 0.24)
   const window = point(frame, -0.15, -1.3)
-  const beside = point(frame, filler.t + 0.1, filler.o + 0.5)
+  const beside = point(frame, filler.t - pumpSide * 0.22, pumpSide * (filler.o + 0.45))
   const around = (from, to) => (Math.sign(across(frame, from)) === Math.sign(across(frame, to)) ? [from, to] : [from, point(frame, 2.75, Math.sign(across(frame, from)) * 1.25), point(frame, 2.75, Math.sign(across(frame, to)) * 1.25), to])
   return {
     frame,
+    pumpSide,
     dispenser,
     outlet,
     window,
@@ -64,7 +66,7 @@ function choreography(bay, car) {
     toDispenser: around(window, dispenser),
     toCar: around(dispenser, beside),
     toPump: around(beside, dispenser),
-    inlet: { ...point(frame, filler.t, filler.o), y: 0.74 },
+    inlet: { ...point(frame, filler.t, filler.o * pumpSide), y: 1.02 },
   }
 }
 
@@ -73,10 +75,20 @@ export function refueling(car, bay) {
   const from = car.fuel
   const state = { bay, phase: 0, age: 0, liters: 0, elapsed: 0, done: false }
   const phase = () => phases[state.phase][0]
-  const seconds = () => (phase() === 'fill' ? Math.max(1.4, ((100 - from) * tankLiters) / 100 / (flow / 2.2)) : phases[state.phase][1])
-  const total = phases.reduce((sum, [name, s]) => sum + (name === 'fill' ? ((100 - from) * tankLiters) / 100 / (flow / 2.2) : s), 0)
+  const duration = (path, fraction) => path.slice(1).reduce((sum, p, i) => sum + distance(p, path[i]), 0) / (1.8 * fraction)
+  const timing = {
+    greet: duration(plan.toWindow, 0.62),
+    nozzle: duration(plan.toDispenser, 0.8),
+    connect: duration(plan.toCar, 0.72),
+    return: duration(plan.toPump, 0.8),
+    fill: Math.max(1.4, ((100 - from) * tankLiters) / 100 / (flow / 2.2)),
+  }
+  const durations = phases.map(([name, minimum]) => name === 'fill' ? timing.fill : Math.max(minimum, timing[name] ?? 0))
+  const seconds = () => durations[state.phase]
+  const total = durations.reduce((sum, s) => sum + s, 0)
   return {
     state,
+    side: plan.pumpSide,
     bay,
     from,
     get phase() {
@@ -116,10 +128,10 @@ export function refueling(car, bay) {
       const t = clamp(state.age / seconds(), 0, 1)
       const stand = (spot, yaw, extras) => ({ ...spot, yaw, step: 0, speed: 0, ...extras })
       const move = (path, amount, extras) => {
-        const { walked, ...pose } = walk(path, ease(amount))
+        const { walked, ...pose } = walk(path, amount)
         return { ...pose, step: walked * 5, speed: amount > 0 && amount < 1 ? 1.3 : 0, ...extras }
       }
-      const at = { dispenser: facing(plan.dispenser, bay.pump), car: facing(plan.beside, plan.inlet), window: facing(plan.window, point(plan.frame, -0.1, -0.3)) }
+      const at = { dispenser: facing(plan.dispenser, bay.pump), car: car.yaw - plan.pumpSide * Math.PI / 2, window: facing(plan.window, point(plan.frame, -0.1, -0.3)) }
       const poses = {
         greet: () =>
           t < 0.62 ? move(plan.toWindow, t / 0.62) : stand(plan.window, at.window, { talking: true }),
@@ -132,12 +144,22 @@ export function refueling(car, bay) {
           t < 0.2 ? stand(plan.beside, at.car, { reach: 1 - t }) : move(plan.toPump, (t - 0.2) / 0.8, { reach: 0.5 }),
         thanks: () => stand(plan.dispenser, facing(plan.dispenser, car), { wave: state.age }),
       }
-      return { ...poses[phase()](), ground: pavement, uniform: bay.uniform }
+      const pose = poses[phase()]()
+      if (phase() === 'fill' || (phase() === 'connect' && t >= 0.72) || (phase() === 'return' && t < 0.2))
+        pose.grip = [0.22, plan.inlet.y - pavement, -0.41]
+      return { ...pose, ground: pavement, uniform: bay.uniform }
     },
     hose(hand) {
       if (['nozzle', 'greet', 'thanks'].includes(phase())) return null
       const plugged = phase() === 'fill'
-      return { from: plan.outlet, to: plugged ? plan.inlet : hand, plugged }
+      const t = state.age / seconds()
+      const attach = plugged ? 1 : ease(phase() === 'connect' ? clamp((t - 0.72) / 0.28, 0, 1) : clamp(1 - t / 0.2, 0, 1))
+      const to = {
+        x: lerp(hand.x, plan.inlet.x, attach),
+        y: lerp(hand.y, plan.inlet.y, attach),
+        z: lerp(hand.z, plan.inlet.z, attach),
+      }
+      return { from: plan.outlet, to, plugged, frame: plan.frame, side: plan.pumpSide }
     },
     interrupted: () => distance(car, plan.frame) > 0.35 || Math.abs(angle(car.yaw - Math.atan2(plan.frame.dx, -plan.frame.dz))) > 0.15,
   }

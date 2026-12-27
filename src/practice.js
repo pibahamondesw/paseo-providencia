@@ -1,4 +1,4 @@
-import { across, along, distance, phase, sameCrossing } from './rules.js'
+import { across, along, distance, leftTurnLane, phase, sameCrossing } from './rules.js'
 import { angle } from './drive.js'
 import { damage } from './impact.js'
 
@@ -127,7 +127,7 @@ export function practice(car, saved = {}, free = false) {
       encounters.set(m, e)
     }
     if (e.done) return
-    const light = m.type === 'light' ? phase(m, world.time) : null
+    const light = m.type === 'light' ? phase(m, world.time, leftTurnLane(m, car)) : null
     const occupied =
       m.type !== 'bump' && world.people.some((p) => !p.bike && p.crossing && sameCrossing(m, p.mark))
     if (occupied) e.seen = true

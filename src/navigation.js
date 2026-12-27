@@ -1,5 +1,5 @@
 import { boardingTime } from './boarding.js'
-import { restaurants, restaurantStop } from './shops.js'
+import { restaurants, restaurantStop, collectionDuration, continueErrand } from './shops.js'
 import { angle, clamp } from './drive.js'
 import { across, along, distance, point } from './rules.js'
 
@@ -16,6 +16,9 @@ const stops = [
   ['Parque Balmaceda', -1750, 825],
   restaurants[3],
   ['Bellavista', -1640, 365],
+  restaurants[4],
+  restaurants[5],
+  restaurants[6],
 ]
 
 export const jobs = [
@@ -27,6 +30,12 @@ export const jobs = [
   [8, 9],
   [7, 11, 'Antonia', 2],
   [10, 11],
+  [3, 1, 'Matías'],
+  [12, 7],
+  [9, 5, 'Valentina', 2],
+  [13, 3],
+  [11, 2, 'Joaquín'],
+  [14, 0],
 ]
 
 export function scheduleOffset(saved) {
@@ -107,7 +116,7 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     if (!byStreet.has(e.s)) byStreet.set(e.s, [])
     byStreet.get(e.s).push(e)
   }
-  const trip = { stage: initial, wait: 0, race, offset, service }
+  const trip = { stage: initial, wait: 0, race, offset, service, isFree: rules.isFree, isClear: rules.isClear }
   let paths, last
   function beginService() {
     const job = service.begin(trip)
@@ -191,15 +200,7 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
     trip.delivering = !race && !name && !!onboard
     trip.parking = !race
     if (!race && !trip.collect) trip.target = curbside(trip.target, stops[onboard ? to : from][3])
-    trip.duration = race
-      ? 0
-      : name
-        ? boardingTime(count)
-        : distance(trip.target, trip.target.door) > 15
-          ? 20
-          : trip.target.side === 1
-            ? 11
-            : 10
+    trip.duration = race ? 0 : name ? boardingTime(count) : collectionDuration(trip, trip.target)
     trip.wait = trip.boarding = 0
     paths = directions(rules.routes, trip.target)
     reroute()
@@ -297,7 +298,8 @@ export function navigation(network, rules, car, score, initial = 0, race = null,
       trip.wait = trip.boarding * trip.duration
       return
     }
-    trip.wait += dt
+    if (trip.collect || trip.delivering) continueErrand(trip, car, dt)
+    else trip.wait += dt
     if (trip.count) trip.boarding = Math.min(1, trip.wait / trip.duration)
     if (trip.wait >= trip.duration) {
       const pickup = trip.stage % 2 === 0

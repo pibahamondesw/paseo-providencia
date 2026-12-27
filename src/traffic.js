@@ -1,12 +1,14 @@
 import {roadside,rush} from './roadside.js'
 import { streetLife } from './streetLife.js'
-import { stopDistance } from './transit.js'
+import { stopDistance, trafficLane } from './transit.js'
 import { angle, clamp, key, lerp, randomSource } from './drive.js'
-import { across, along, distance, nextControl, overBump, phase, point, sameCrossing } from './rules.js'
+import { across, along, distance, leftTurnLane, nextControl, overBump, phase, point, sameCrossing } from './rules.js'
 
 import { afterImpact, collision, gapAhead, hitSolids, knockOver, overlaps, tumble } from './impact.js'
 import { stroll, walkAcross } from './people.js'
 import { crowd } from './crowd.js'
+import { clearways } from './clearway.js'
+import { keepApart, keepOffDogs, keepOffSolids } from './elbow-room.js'
 import { ponchoGame } from './poncho.js'
 import { forecourts } from './refuel.js'
 import { courier, onSidewalk } from './couriers.js'
@@ -36,12 +38,12 @@ function turnPath(edge, next, actor) {
   if (cos >= Math.cos(0.5)) return
   const sin = edge.dx * next.dz - edge.dz * next.dx
   const shift = sin < 0 && !actor.bus ? lanesPerWay(next) - lanesPerWay(edge) : 0
-  const index = clamp(Math.round(actor.lane) + shift, 0, lanesPerWay(next) - 1)
+  const index = trafficLane(next.s, actor, clamp(Math.round(actor.lane) + shift, 0, lanesPerWay(next) - 1))
   const incoming = lane(edge, actor)
   const outgoing = lane(next, actor, index)
   const before = (outgoing - incoming * cos) / sin
   const after = (incoming - outgoing * cos) / sin
-  const radius = actor.bus ? 7 : actor.bike ? 2 : 4.5
+  const radius = edge.leftTurn === next ? 12 : actor.bus ? 7 : actor.bike ? 2 : 4.5
   const start = Math.min(edge.length / 2, Math.max(0, before) + radius)
   const end = Math.min(next.length / 2, Math.max(0, after) + radius)
   const from = point(edge, edge.length - start, incoming)
@@ -114,9 +116,8 @@ function move(a, dt) {
   a.wheelAngle = lerp(a.wheelAngle ?? 0, bend, 1 - Math.exp(-dt * 7))
 }
 
-function mustWait(actor, m, d, time, dt, vehicles) {
+function mustWait(actor, m, d, state, dt, vehicles) {
   if (m.type === 'light') {
-    const state = phase(m, time)
     return state === 'red' || (state === 'yellow' && !actor.reckless && d > actor.speed ** 2 / 10)
   }
   if (m.type !== 'stop' && m.type !== 'yield') return false
@@ -203,14 +204,18 @@ function breakDeadlock(a, dt) {
   if (a.locked > 2) a.inching = b
 }
 
-const clashOf = (a, vehicles) =>
+const clashOf = (a, vehicles, isHarmless = () => false) =>
   vehicles.find(
     (b) =>
       b !== a &&
       Math.abs(a.x - b.x) < 11 &&
       Math.abs(a.z - b.z) < 11 &&
-      overlaps(a, b, a.separatingFrom === b ? 0.22 : 0),
+      overlaps(a, b, a.separatingFrom === b ? 0.22 : 0) &&
+      !isHarmless(b),
   )
+
+const pullsAwayFrom = (a, before, b) =>
+  along(a, b) < -1 && distance(a, b) > Math.hypot(before.x - b.x, before.z - b.z)
 
 const poseOf = ({ x, z, yaw, dx, dz, edge, t, lane, aim, spin, entry, turn, trail }) => ({
   x,
@@ -253,7 +258,8 @@ function settleClash(a, clash, before, dt) {
   a.blockedBy = clash
   a.wedged = (a.wedged || 0) + dt
   if (a.wedged > 1 && along(a, clash) < -1) a.separatingFrom = clash
-  if (a.wedged > 2.5 && clash.edge && !clash.incident) {
+  const besideStoppedPlayer = clash.player && clash.idle > 1
+  if (a.wedged > (besideStoppedPlayer ? 0.6 : 2.5) && (clash.edge || besideStoppedPlayer) && !clash.incident) {
     a.reversing = 2.4
     a.wedged = 0
   }
@@ -360,6 +366,7 @@ function choosePassingLane(a, obstacle, vehicles, nextMark) {
     (lane) => lane >= 0 && (lane < count || (lane === count && !a.edge.s.oneWay && a.edge.s.lanes % 2 === 0)),
   )
   return options.find((lane) => {
+    if (trafficLane(a.edge.s, a, lane) !== lane) return false
     const opposite = lane === count
     const shift = (current - lane) * a.edge.s.laneWidth
     return !vehicles.some((b) => {
@@ -417,7 +424,7 @@ function exitCrossingGap(a, mark) {
   return stop >= -0.25 ? stop : Infinity
 }
 
-const reachOf = (a) => (a.bus ? 5.23 : a.motorcycle || a.bike ? 0.96 : 2.15)
+const reachOf = (a) => (a.bus ? 5.5 : a.motorcycle || a.bike ? 0.96 : 2.15)
 
 export function crossingGap(a, b) {
   const t = along(a, b)
@@ -454,8 +461,19 @@ function advance(a, vehicles, walkers, controls, time, dt, byEdge,level) {
   if (a.reckless && a.homeLane === undefined && !vehicles[0].siren) weave(a, vehicles[0], time, dt)
   a.yieldRate = dt * Math.min(0.75, 0.12 + a.speed * 0.16)
   const yielding = !a.bike && vehicles[0].player && makeWay(a, vehicles[0], dt)
+  if ((a.edge.s.busMask || a.changingLane) && !a.passing && a.homeLane === undefined && !a.reckless && !a.bike && !a.fugitive) {
+    const target = trafficLane(a.edge.s, a, clamp(Math.round(a.aim ?? a.lane), 0, lanesPerWay(a.edge) - 1))
+    if (target !== a.lane && readyToShift(a, target, dt, 5)) {
+      a.aim = target
+      const offset = (a.lane - target) * a.edge.s.laneWidth
+      if (!vehicles.some((b) => b !== a && Math.abs(across(a, b) - offset) < 2 && Math.abs(along(a, b)) < (a.bus || b.bus ? 10 : 6)))
+        a.lane += clamp(target - a.lane, -a.yieldRate, a.yieldRate)
+    }
+    a.changingLane = target !== a.lane
+  }
   const { mark, distance: d } = nextControl(a, controls)
-  a.green=mark?.type==='light'&&phase(mark,time)==='green'
+  const light = mark?.type === 'light' ? phase(mark, time, followsArrow(mark, a)) : null
+  a.green = light === 'green'
   const clearance = d - (a.bus ? 8.1 : a.motorcycle || a.bike ? 3.6 : 4.9)
   let gap = a.edge.next ? Infinity : Math.max(0, a.edge.length - a.t - (a.bus ? 5.4 : 2.3))
   let target = a.fugitive ? a.cruise : Math.min(a.cruise, a.edge.s.limit / 3.6)
@@ -467,7 +485,7 @@ function advance(a, vehicles, walkers, controls, time, dt, byEdge,level) {
     urgency = 0
   if (mark && clearance >= -0.25 && !a.fugitive) {
     if (mark.type === 'bump') target = Math.min(target, 4.2 + Math.max(0, clearance) * 0.28)
-    else if (mustWait(a, mark, clearance, time, dt, vehicles)) {
+    else if (mustWait(a, mark, clearance, light, dt, vehicles)) {
       gap = clearance
       waitsForSignal = clearance < 30
     }
@@ -534,10 +552,13 @@ function advance(a, vehicles, walkers, controls, time, dt, byEdge,level) {
   a.signal = signal
   move(a, dt)
   if (!a.edge) return
-  const clash = clashOf(a, vehicles)
+  const clash = clashOf(a, vehicles, (b) => pullsAwayFrom(a, before, b))
   if (clash) settleClash(a, clash, before, dt)
   else if (a.speed > 0.3) a.wedged = 0
 }
+
+const followsArrow = (mark, a) =>
+  leftTurnLane(mark, a) && (mark.leftTurn === 'exclusive' || chooseContinuation(a.edge, a) === mark.turning.to)
 
 function neighbours(people) {
   const reach = 8
@@ -552,7 +573,8 @@ function neighbours(people) {
 }
 
 export function traffic(network, rules, playgrounds, car, places = null) {
-  const street=roadside(network,rules,places,car)
+  const ways = places && clearways(places)
+  const street=roadside(network,rules,places,car,ways)
   const patrolSpots = patrols(rules.routes, network, places)
   const police = [...patrolSpots]
   const residents = crowd(network, places, rules.stops, playgrounds)
@@ -682,10 +704,11 @@ export function traffic(network, rules, playgrounds, car, places = null) {
       seed: random() * 100,
       cruise: bus ? 10.5 : motorcycle ? 13 + random() * 3 : kind === 'scooter' ? 5.2 + random() * 1.3 : bike ? 4 + random() * 1.8 : 8.5 + random() * 5,
     }
+    a.aim = a.lane = trafficLane(edge.s, a, lane)
     Object.assign(a, lanePosition(edge, t, a))
     if (
       distance(a, car) < (initial ? (bus ? 10 : 6) : 151) ||
-      [...street.cars,...street.works].some(b=>distance(a,b)<(bus?11:8)&&Math.abs(across(a,b))<2.6)||
+      [...street.cars,...street.works,...police].some(b=>distance(a,b)<(bus?11:8)&&Math.abs(across(a,b))<2.6)||
       cars.some((b) => distance(a, b) < (a.bus || b.bus ? 9 : 5.7)) ||
       people.some((p) => p.crossing && distance(a, p) < (bus ? 6 : 3.2))
     )
@@ -701,7 +724,7 @@ export function traffic(network, rules, playgrounds, car, places = null) {
           Math.floor(b.seed) % 8 === Math.floor(a.seed) % 8,
       )
     )
-      a.seed += 1
+      a.seed += a.edge.s.busMask ? 6 : 1
     const { mark, distance: d } = nextControl(a, controls)
     if (mark && d < (bus ? 8.1 : 5)) return
     if (
@@ -815,7 +838,7 @@ export function traffic(network, rules, playgrounds, car, places = null) {
       if (distance(car, incidents[i]) > 175) incidents.splice(i, 1)
     }
     const leaving = parking?.cars ?? []
-    const vehicles = [car, ...cars, ...guests, ...leaving, ...incidents.filter((a) => !a.walk)]
+    const vehicles = [car, ...cars, ...guests, ...leaving, ...incidents.filter((a) => !a.walk), ...police.filter((a) => distance(a, car) < 200)]
     street.update(time,level,night?22:world.weather?.hour,vehicles,dt,world.goal)
     vehicles.push(...street.cars,...street.works)
     for (const a of [...incidents]) {
@@ -827,18 +850,25 @@ export function traffic(network, rules, playgrounds, car, places = null) {
     for (const prop of toppled) tumble(prop, dt)
     const walkers = [],
       pedestrians = []
-    const beside = neighbours(people.filter((p) => !p.hidden && distance(p, car) < 90))
+    const localPeople = people.filter((p) => !p.hidden && distance(p, car) < 90)
+    if (driver && !driver.inside) localPeople.push(driver)
+    localPeople.push(...life.visitors, ...risks.actors.filter((a) => a.walk))
+    const beside = neighbours(localPeople)
+    const parked = [...police, ...street.cars].filter((a) => distance(a, car) < 120)
     for (const p of people) {
       const d = distance(p, car)
       if (d > 175) continue
       if (p.mark) walkAcross(p, time, dt, vehicles)
       else
-        stroll(p, dt, { car, time, incidents, isBlocked: places?.isBlocked, peers: d < 90 ? beside(p) : [], parked: police })
+        stroll(p, dt, { car, time, incidents, isBlocked: places?.isBlocked, peers: d < 90 ? beside(p) : [], parked, ways: d < 110 ? ways : undefined })
       if (p.crossing) walkers.push(p)
       else if (d < 12 && !p.hidden) pedestrians.push(p)
     }
+    keepApart(localPeople, neighbours(localPeople), dt)
+    keepOffDogs(localPeople, dt)
+    if (ways) keepOffSolids(localPeople, ways, dt)
     poncho.update(people, time, dt)
-    risks.update(density(), controls, time, dt)
+    risks.update(density(), controls, time, dt, vehicles)
     if (level >= 5) life.update(controls, time, dt, vehicles)
     walkers.push(...risks.actors, ...life.visitors,...street.walkers)
     if (parking) cars.push(...parking.update(car, time, dt, vehicles, people))
@@ -853,14 +883,10 @@ export function traffic(network, rules, playgrounds, car, places = null) {
       ...incidents.filter((a) => !a.walk),
     ]
     walkers.push(...incidents.filter((a) => a.walk))
-    if (driver)
-      walkers.push({
-        ...driver,
-        walk: true,
-        crossing: true,
-        dx: Math.sin(driver.yaw),
-        dz: -Math.cos(driver.yaw),
-      })
+    if (driver) {
+      const onFoot = { ...driver, walk: true, crossing: true, dx: Math.sin(driver.yaw), dz: -Math.cos(driver.yaw) }
+      walkers.push(onFoot, ...(driver.reserved ?? []).map((spot) => ({ ...onFoot, ...spot, speed: 0 })))
+    }
     const byEdge = indexByEdge(cars)
     const obstruction = playerObstruction(car, vehicles, controls, time)
     for (let i = cars.length - 1; i >= 0; i--) {
@@ -960,7 +986,26 @@ export function traffic(network, rules, playgrounds, car, places = null) {
     if (hit && !hit.actor.prop) sounds.push({ type: 'crash', x: car.x, z: car.z, time, force: hit.force })
     return hit ?? life.collide()
   }
+  function isClear(spot, radius) {
+    return ![...cars, ...police, ...guests, ...(parking?.cars ?? [])].some((a) => {
+      const speed = Math.abs(a.speed || 0)
+      if (speed < 0.6) return false
+      const ahead = along(a, spot)
+      const slim = a.bike || a.motorcycle
+      const reach = (a.bus ? 5.5 : slim ? 1.1 : 2.3) + radius
+      return ahead > -reach && ahead < reach + speed * 1.8 && Math.abs(across(a, spot)) < (a.bus ? 1.3 : slim ? 0.45 : 0.95) + radius
+    })
+  }
+  function isFree(spot, radius) {
+    if (places?.isBlocked(spot, radius) || places?.propsNear(spot, 3).some((prop) => !prop.knock && distance(prop, spot) < prop.reach + radius)) return false
+    return ![...cars, ...street.cars, ...police, ...guests, ...(parking?.cars ?? [])].some(
+      (a) => distance(a, spot) < 7 && Math.abs(a.speed || 0) < 0.6 &&
+        Math.abs(along(a, spot)) < (a.bus ? 5.5 : a.bike || a.motorcycle ? 1.1 : 2.3) + radius && Math.abs(across(a, spot)) < (a.bus ? 1.3 : a.bike || a.motorcycle ? 0.45 : 0.95) + radius,
+    )
+  }
   const world={
+    isFree,
+    isClear,
     street,
     forecourt,
     cars,

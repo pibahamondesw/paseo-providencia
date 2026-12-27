@@ -6,11 +6,16 @@ import { distance, point } from './rules.js'
 import { clamp, lerp, key, tile } from './drive.js'
 import { haloMaterial, roadBeamMaterial } from './glow.js'
 import { trafficSignals } from './signals.js'
-import { fleet, lampBits, paintOf } from './fleet.js'
+import { fleet, lampBits, paintOf, solidsFirst } from './fleet.js'
+import { beaconModules } from './beacons.js'
+import { bicycles } from './bicycles.js'
 import { motorcycles } from './motorcycles.js'
 import { doorOpening } from './people.js'
 import { alloy } from './doors.js'
 import { figures } from './figures.js'
+import { dogs } from './dogs.js'
+import { newTread } from './tread.js'
+import { pigeonArtist, plazaFlocks } from './pigeons.js'
 import { dutyScenes } from './scenes.js'
 import { boardingPoses, passengerSeed } from './boarding.js'
 import { forecourtScenes } from './forecourt.js'
@@ -21,6 +26,7 @@ const ink = 0x242738,
   iron = 0x2f3438
 function fadeMaterial(mat) {
   const soften = mat.userData.soften
+  mat.transparent = true
   mat.customProgramCacheKey = () => 'faded' + (mat.userData.softenName ?? !!soften)
   mat.onBeforeCompile = (shader) => {
     soften?.(shader)
@@ -29,11 +35,7 @@ function fadeMaterial(mat) {
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ncoverage=visibility;')
     shader.fragmentShader =
       'varying float coverage;\n' +
-      shader.fragmentShader.replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-    if(coverage<1.0 && fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))))>=coverage) discard;`,
-      )
+      shader.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a*=coverage;')
   }
 }
 
@@ -105,6 +107,7 @@ export function neighborhood(scene, traffic) {
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     mesh.frustumCulled = false
     mesh.receiveShadow = mesh.castShadow = mat === material
+    mesh.renderOrder = mat === material ? solidsFirst : 0
     mesh.count = 0
     scene.add(mesh)
     batches.push(mesh)
@@ -122,10 +125,9 @@ export function neighborhood(scene, traffic) {
   }
   const box = batch(new T.BoxGeometry(), 5000)
   const soft = batch(new RoundedBoxGeometry(1, 1, 1, 1, 0.18), 2048)
-  const orb = batch(new T.IcosahedronGeometry(0.5, 1), 1500)
+  const orb = batch(new T.IcosahedronGeometry(0.5, 1), 2600)
   const tire = batch(new T.CylinderGeometry(0.5, 0.5, 1, 16).rotateZ(Math.PI / 2), 1536)
-  const ring = batch(new T.TorusGeometry(0.333, 0.023, 5, 24).rotateY(Math.PI / 2), 128)
-  const bead = batch(new T.IcosahedronGeometry(0.5, 0), 1500)
+  const bead = batch(new T.IcosahedronGeometry(0.5, 0), 2800)
   const shade = batch(
     new T.CircleGeometry(0.5, 16).rotateX(-Math.PI / 2),
     512,
@@ -167,7 +169,6 @@ export function neighborhood(scene, traffic) {
     )
   }
   const cars = fleet(scene)
-  const busParts = { place, box, soft, tire, glow, shade, indicating }
   function indicating(a, side) {
     return (a.signal === side || a.signal === 2) && (traffic.time - (a.signalSince ?? 0)) % 0.8 < 0.42
   }
@@ -189,14 +190,23 @@ export function neighborhood(scene, traffic) {
       halo(0xff1d10, side * half * 0.8, height + 0.08, tail + 0.08, (brake ? 0.75 : 0.4) * (0.5 + 0.5 * strength), (brake ? 0.6 : 0.3) * (0.5 + 0.5 * strength), 1)
     }
   }
+  const lampsOf = (a, lit, flashing = false) =>
+    lampBits({
+      head: lit || flashing,
+      tail: lit,
+      brake: a.brake && !a.parked,
+      right: indicating(a, 1),
+      left: indicating(a, -1),
+      running: !a.parked,
+    })
   function auto(a, near) {
     if (a.bus) {
-      cityBus(a, busParts)
       const dark = traffic.weather?.dark ?? 0
-      if (dark > 0.3) vehicleGlow(dark, { half: 1.2, nose: -6, tail: 6, height: 0.8, brake: a.brake }, near)
+      cityBus(a, { place, box, shade, near, park: (a) => cars.park(a, root.matrix, visibility, lampsOf(a, dark > 0.3)) })
+      if (dark > 0.3) vehicleGlow(dark, { half: 1.2, nose: -5.5, tail: 5.5, height: 0.8, brake: a.brake }, near)
       return
     }
-    place(a, a.yaw)
+    place(a, a.yaw, 1, a.ground)
     const dark = traffic.weather?.dark ?? 0
     const flashing = traffic.time < (a.hornUntil ?? 0)
     const lit = !a.parked && dark > 0.3
@@ -204,14 +214,7 @@ export function neighborhood(scene, traffic) {
       a,
       root.matrix,
       visibility,
-      lampBits({
-        head: lit || flashing,
-        tail: lit,
-        brake: a.brake && !a.parked,
-        right: indicating(a, 1),
-        left: indicating(a, -1),
-        running: !a.parked,
-      }),
+      lampsOf(a, lit, flashing),
     )
     const { half, front } = frame
     if(a.schoolVan){
@@ -244,18 +247,13 @@ export function neighborhood(scene, traffic) {
         )
       }
     }
-    const beacon = a.siren || a.police
-    if (beacon)
-      for (const side of [-1, 1])
-        glow(
-          (traffic.time * 3) % 2 < 1 === (side === 1) ? 0xff403e : 0x398bff,
-          side * 0.29,
-          spec.height + 0.07,
-          front + spec.length * spec.crest + 0.34,
-          0.5,
-          0.11,
-          0.26,
-        )
+    if (a.siren || a.police) {
+      const barAt = front + spec.length * spec.crest + 0.34
+      const modules = beaconModules(traffic.time + (a.seed ?? 0), 'police', 1.12)
+      for (const { x, wide, color } of modules) glow(color, x, spec.height + 0.085, barAt, wide, 0.085, 0.24)
+      if (dark > 0.25)
+        for (const { x, power, hue } of modules) if (power > 0.6) halo(hue, x, spec.height + 0.09, barAt - 0.14, 0.9 * power, 0.7 * power, 1, 0, Math.PI)
+    }
     if (near && !a.parked) wheelSpray(a, half, tail)
     if (lit) vehicleGlow(dark, { half, nose, tail, height: spec.height * 0.44, brake: a.brake }, near)
   }
@@ -276,6 +274,7 @@ export function neighborhood(scene, traffic) {
       cone(cream,0,.42,0,1.1,.16,1.1)
     }
   }
+  const bicycle = bicycles({ batch, box, soft, tire })
   const drawMotorcycle = motorcycles({ box, soft, orb, rod, tire, glow })
   const riderJackets = [0x23262d, 0x3d4654, 0x5d2a28, 0x4d5548, 0xd5d3cc]
   const courierBoxes = [0xff6b1a, 0x23b26d, 0xe8384f, 0xffc21c, 0x7a3fd1]
@@ -300,23 +299,6 @@ export function neighborhood(scene, traffic) {
     glow(0xfff5cd, 0, 0.95, -0.47, 0.06, 0.05, 0.02)
     place(a, a.yaw, 1, 0.15, a.lean ?? 0)
     people.person({ seed: a.seed, idle: true, speed: 0, activity: null }, 0, level, traffic.time)
-  }
-  function bicycle(color, spin, near) {
-    for (const z of [-0.55, 0.55]) {
-      ring(0x20212a, 0, 0.36, z, 1)
-      if (near)
-        for (let j = 0; j < 4; j++) {
-          const a = (j * Math.PI) / 4 + spin
-          box(chrome, 0, 0.36, z, 0.012, 0.65, 0.012, a)
-        }
-      rod(ink, 0, 0.36, z, 0, 0.86, z < 0 ? -0.41 : 0.14, 0.045)
-      rod(color, 0, 0.35, 0.07, 0, z < 0 ? 0.78 : 0.36, z < 0 ? -0.41 : z, 0.05)
-    }
-    rod(color, 0, 0.35, 0.07, 0, 0.95, 0.16, 0.05)
-    rod(color, 0, 0.78, -0.41, 0, 0.81, 0.14, 0.048)
-    box(ink, 0, 0.969, 0.14, 0.21, 0.07, 0.25)
-    rod(ink, 0, 0.83, -0.41, 0, 1.07, -0.45, 0.044)
-    box(ink, 0, 1.07, -0.45, 0.58, 0.046, 0.056)
   }
   function paperBag(x, y, z) {
     const paper = 0xc48747
@@ -375,7 +357,7 @@ export function neighborhood(scene, traffic) {
       root.rotation.x = Math.PI / 2
       root.updateMatrix()
     } else place(p, p.yaw, p.bike ? Math.min(1.04, height) : height, liftOf(p), p.fall || 0)
-    if (p.bike) bicycle([0x2d6f9d, 0xb8453c, 0x2b2d33, 0x3f7a52][Math.floor(p.seed) % 4], step * 2, level)
+    if (p.bike) bicycle(p.seed, step, level)
     const rain = traffic.weather?.rain ?? 0
     const sheltered =
       p.light ||
@@ -392,32 +374,14 @@ export function neighborhood(scene, traffic) {
       rain > 0.2 && !sheltered && (p.seed * 7.3) % 1 < 0.72
         ? [0x1f2430, 0x9c2f3b, 0x2a5c8a, 0xd9b13b, 0x46604a][Math.floor(p.seed * 11) % 5]
         : null
-    people.person(p, step, level, traffic.time)
+    const hand = people.person(p, step, level, traffic.time)
+    if (p.dog) dog(p, step, level, traffic.time, hand)
     if (p.stroller) people.stroller(p.stroller)
   }
   const drawForecourts = forecourtScenes({ place, box, rod, glow, person, auto })
   const drawDuty = dutyScenes({ place, box, soft, orb, puff, blaze, glow, rod, tire, person })
   const levelAt = (d) => (d < 17 ? 2 : d < 42 ? 1 : 0)
-  function dog(p, step) {
-    const side = {
-      x: p.x + Math.cos(p.yaw) * 0.62 + Math.sin(p.yaw) * 0.55,
-      z: p.z + Math.sin(p.yaw) * 0.62 - Math.cos(p.yaw) * 0.55,
-    }
-    const coat = [0xa8733f, 0x2f2a28, 0xe9dcc3, 0x7a5136][Math.floor(p.seed) % 4]
-    place(side, p.yaw, 0.85 + (p.seed % 0.4), p.ground || 0)
-    soft(coat, 0, 0.38, 0.05, 0.22, 0.24, 0.58)
-    soft(coat, 0, 0.56, -0.3, 0.2, 0.22, 0.24)
-    box(coat, 0, 0.52, -0.45, 0.1, 0.09, 0.15)
-    box(ink, 0, 0.54, -0.53, 0.05, 0.05, 0.03)
-    rod(coat, 0, 0.45, 0.32, Math.sin(step * 2) * 0.1, 0.66, 0.46, 0.05)
-    for (const x of [-0.08, 0.08]) {
-      box(0x2b2320, x, 0.69, -0.28, 0.06, 0.1, 0.05)
-      for (const z of [-0.18, 0.26]) {
-        const swing = Math.sin(step * 1.6 + (x * z > 0 ? 0 : Math.PI)) * 0.09
-        rod(coat, x, 0.3, z, x, 0.02, z + swing, 0.07)
-      }
-    }
-  }
+  const dog = dogs({ batch, root, place, orb, bead, rod, tire, shade })
   const propShapes = {
     bin(tone) {
       soft(tone < 5 ? 0x2d6a57 : 0x3b566b, 0, 0.46, 0, 0.46, 0.86, 0.46)
@@ -476,51 +440,12 @@ export function neighborhood(scene, traffic) {
     )
     propShapes[p.kind](p.seed)
   }
-  const flocks = new Map()
-  function pigeons(plaza, car, time) {
-    const near = distance(plaza, car) < 13 + Math.abs(car.speed) * 0.5 && Math.abs(car.speed) > 1
-    if (near && !(time - flocks.get(plaza) < 14)) flocks.set(plaza, time)
-    const flown = time - (flocks.get(plaza) ?? -99)
-    const airborne = flown < 9
-    const ease = flown < 5 ? Math.min(1, flown / 2.5) : clamp((9 - flown) / 4, 0, 1)
-    for (let i = 0; i < 9; i++) {
-      const angle = i * 2.4 + plaza.seed * 9
-      const wander = airborne ? time * 1.5 : time * 0.12
-      const radius = lerp(plaza.radius * (0.55 + (i % 3) * 0.13), 8 + i * 0.8, airborne ? ease : 0)
-      const spot = {
-        x: plaza.x + Math.cos(angle + wander) * radius,
-        z: plaza.z + Math.sin(angle + wander) * radius,
-      }
-      place(spot, angle + wander + Math.PI, 1, 0.16 + (airborne ? ease * (6 + i * 0.4) : 0))
-      pigeon(airborne, time, i)
-    }
-  }
-  function pigeon(airborne, time, seed) {
-    const peck = airborne ? 0 : Math.max(0, Math.sin(time * 4 + seed * 2)) * 0.08
-    bead(0x77808f, 0, 0.11, 0, 0.13, 0.13, 0.25)
-    bead(0x38645e, 0, 0.16 - peck / 2, -0.087, 0.087, 0.12, 0.09)
-    bead(0x4d5a68, 0, 0.21 - peck, -0.12, 0.085)
-    bead(0xd7a468, 0, 0.204 - peck, -0.167, 0.027, 0.022, 0.04)
-    box(0x464c58, 0, 0.12, 0.14, 0.084, 0.024, 0.12, -0.26)
-    for (const side of [-1, 1]) {
-      if (airborne) {
-        const flap = Math.sin(time * 22 + seed) * 0.96
-        box(
-          0x9aa3b0,
-          side * (0.046 + Math.cos(flap) * 0.13),
-          0.14 + Math.sin(flap) * 0.13,
-          0,
-          0.26,
-          0.015,
-          0.14,
-          0,
-          0,
-          side * flap,
-        )
-      } else {
-        bead(0x9099a7, side * 0.052, 0.12, 0.045, 0.048, 0.094, 0.19)
-        box(0xba7058, side * 0.03, 0.034, 0, 0.012, 0.066, 0.014)
-      }
+  const drawPigeon = pigeonArtist({ batch, bead, orb, root })
+  const flockAt = plazaFlocks()
+  function pigeons(birds, car, time) {
+    for (const bird of birds) {
+      place(bird, bird.yaw, bird.build * 1.12, bird.lift + (bird.home ? 0.13 : 0.02))
+      drawPigeon(bird, time, distance(bird, car) < 28)
     }
   }
   function waterJets(plaza, time) {
@@ -631,7 +556,7 @@ export function neighborhood(scene, traffic) {
       )
     }
     if (trip.wait && (trip.onboard || trip.delivering)) {
-      departure = { goal, stage: trip.stage, passenger: trip.passenger, count: trip.count, time }
+      departure = { goal, stage: trip.stage, passenger: trip.passenger, count: trip.count, time, treads: departure?.goal === goal ? departure.treads : [] }
     }
     if (departure && (trip.race || time < departure.time || time - departure.time > 5)) departure = null
     if (departure && trip.stage === departure.stage + 1) {
@@ -647,6 +572,7 @@ export function neighborhood(scene, traffic) {
             seed: customer ? 5 : passengerSeed(departure.passenger, i),
             yaw: stop.yaw - (Math.PI / 2) * clamp(1 - elapsed * 2, 0, 1),
             ground: pavement,
+            tread: (departure.treads[i] ??= newTread()),
             customer,
             bag: customer,
             reach: 0,
@@ -769,8 +695,7 @@ export function neighborhood(scene, traffic) {
     }
     for (const b of traffic.birds ?? []) {
       if (!visible(b, 92)) continue
-      place(b, b.yaw, 1.16, b.lift + 0.025)
-      pigeon(b.start !== undefined, time, b.seed)
+      pigeons([b], car, time)
     }
     for (const p of traffic.visitors ?? []) {
       if (visible(p, 125)) person(p, p.stride, levelAt(distance(car, p)))
@@ -801,6 +726,7 @@ export function neighborhood(scene, traffic) {
     }
     if (traffic.forecourt) drawForecourts(traffic.forecourt, car, { time, visible, levelAt })
     for (const a of traffic.parked ?? []) if (visible(a, 150)) auto(a, distance(car, a) < 65)
+    for (const a of traffic.places?.displayCars ?? []) if (visible(a, 125)) auto(a, false)
     for (const p of traffic.people) {
       const d = distance(car, p)
       if (!visible(p, 124)) continue
@@ -813,7 +739,6 @@ export function neighborhood(scene, traffic) {
           ? 0
           : (p.stride ?? time * p.speed * 5 + p.seed)
       person(p, step, levelAt(d))
-      if (p.dog) dog(p, step)
       if (p.playsBall) ball(point(p, 0.5 + 0.12 * Math.sin(step * 0.5), 0.12), pavement + 0.18, step)
     }
     if (traffic.places) {
@@ -828,7 +753,7 @@ export function neighborhood(scene, traffic) {
             visibility = clamp((95 - distance(car, plaza)) / 20, 0, 1)
             if (visibility === 0 || isBehindCamera(plaza, 14)) continue
             if (plaza.kind === 'fountain') waterJets(plaza, time)
-            pigeons(plaza, car, time)
+            pigeons(flockAt(plaza, car, time), car, time)
           }
       drawPondJets(car, time, isBehindCamera)
     }

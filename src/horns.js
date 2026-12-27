@@ -1,4 +1,4 @@
-import { across, along, nextControl, phase } from './rules.js'
+import { across, along, leftTurnLane, nextControl, phase } from './rules.js'
 import { gapAhead } from './impact.js'
 
 const quietBetweenHorns = 2.5
@@ -11,7 +11,7 @@ export function playerObstruction(car, vehicles, controls, time) {
   return {
     hasRoomAhead,
     waitingForLight,
-    ignoresGreen: waitingForLight && phase(mark, time) === 'green',
+    ignoresGreen: waitingForLight && phase(mark, time, leftTurnLane(mark, car)) === 'green',
     yieldsToOthers: !waitingForLight && !!mark && mark.type !== 'bump' && distance < 12,
   }
 }

@@ -1,4 +1,5 @@
 import { distance } from './rules.js'
+import { blinking } from './drive.js'
 import { services } from './services.js'
 import { voiceFor } from './voices.js'
 
@@ -9,8 +10,39 @@ const sirenPitch = {
   horn: (t) => (t % 1.1 < 0.55 ? 435 : 580),
 }
 
+export function signalRelay(context) {
+  function click(pitch) {
+    const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 0.065), context.sampleRate)
+    const samples = buffer.getChannelData(0)
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / context.sampleRate
+      const phase = 2 * Math.PI * pitch * t
+      const snap = (Math.random() - 0.5) * Math.exp(-650 * t)
+      const ring = (Math.sin(phase) + 0.5 * Math.sin(2.24 * phase)) * Math.exp(-135 * t)
+      samples[i] = 0.34 * snap + 0.15 * ring
+    }
+    return buffer
+  }
+  const high = click(1120), low = click(760)
+  let last = 0, source
+  return (car, audible) => {
+    const lamp = blinking(car, 1) || blinking(car, -1) ? car.signal : 0
+    const changed = lamp !== last
+    last = lamp
+    if (!audible) {
+      source?.stop()
+      source = null
+    } else if (changed) {
+      source = context.createBufferSource()
+      source.buffer = lamp ? high : low
+      source.connect(context.destination)
+      source.start()
+    }
+  }
+}
+
 export function soundscape(car) {
-  let context, engine, engineGain, skidGain, rainGain, waterGain, siren, voices, reported, hornGain
+  let context, engine, engineGain, skidGain, rainGain, waterGain, siren, voices, reported, hornGain, relay
   let heardUntil = 0,
     thuds = 0,
     audible = false
@@ -67,6 +99,7 @@ export function soundscape(car) {
   }
   function start() {
     context = new AudioContext()
+    relay = signalRelay(context)
     engineGain = silentGain()
     engine = oscillatorThrough(engineGain, null, 42)
     const tones = [0, 0.75, 0.12, 0.27, 0.07, 0.14, 0.05, 0.06, 0.03, 0.032]
@@ -176,6 +209,7 @@ export function soundscape(car) {
     })
   }
   function hush() {
+    relay(car, false)
     const now = context.currentTime
     for (const gain of [
       engineGain,
@@ -197,6 +231,7 @@ export function soundscape(car) {
       audible = enabled
       if (enabled) context.resume()
       else {
+        relay(car, false)
         context.suspend()
         window.speechSynthesis?.cancel()
       }
@@ -206,6 +241,7 @@ export function soundscape(car) {
       heardUntil = world.time
       const thudded = (car.thud || 0) !== thuds
       thuds = car.thud || 0
+      relay?.(car, audible && !paused && !document.hidden && context.state === 'running')
       if (!context || !audible) return
       if (paused || document.hidden) {
         hush()

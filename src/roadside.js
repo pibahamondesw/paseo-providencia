@@ -27,7 +27,7 @@ export function doorMotion(auto,car,level,dt){
  return auto.panel
 }
 
-export function roadside(network,rules,places,car){
+export function roadside(network,rules,places,car,ways){
  const stations=places?.stations??[]
  const random=randomSource(185)
  const spots=[]
@@ -126,7 +126,7 @@ export function roadside(network,rules,places,car){
    for(const work of works)solids.push(...work.barriers,...work.ends)
    for(const p of walkers){
      if(p.mark)walkAcross(p,time,dt,vehicles)
-     else if(!p.idle)stroll(p,dt,{car,time,incidents:[],isBlocked:places.isBlocked,peers:[]})
+     else if(!p.idle)stroll(p,dt,{car,time,incidents:[],isBlocked:places.isBlocked,peers:[],ways})
    }
  }
  function reset(){

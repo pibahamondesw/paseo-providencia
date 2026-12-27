@@ -6,7 +6,7 @@ import {radio,stations,isLive} from './radio.js'
 import { skies,seasons } from './climate.js'
 import { clock, courses } from './race.js'
 import { levels, stopLine } from './practice.js'
-import { nextControl, phase, along, distance } from './rules.js'
+import { nextControl, phase, along, distance, leftTurnLane } from './rules.js'
 import { views, locationOf, toggleSignal, blinking } from './drive.js'
 const get = (id) => document.getElementById(id)
 
@@ -166,9 +166,10 @@ function notice(car, back, world) {
   const panel = get('notice')
   panel.hidden = back || !mark || distance > 45
   if (panel.hidden) return
-  const state = mark.type === 'light' ? phase(mark, world.time) : mark.type
+  const left = leftTurnLane(mark, car)
+  const state = mark.type === 'light' ? phase(mark, world.time, left) : mark.type
   panel.dataset.state = state
-  get('rule').textContent = messages[state]
+  get('rule').textContent = left ? '← ' + messages[state] : messages[state]
   const meters = Math.round(distance - stopLine(mark))
   get('meters').textContent = meters > 0 ? meters + ' m' : ''
 }
