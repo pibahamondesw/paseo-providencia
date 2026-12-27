@@ -7,27 +7,49 @@ import { openPits as pits } from './surfaces.js'
 
 const steps = 16
 
+const emblem = { width: 512, height: 384, y: 2.94, span: 1.12 }
+const plate = { height: 104, y: 2.3 }
+const plateSpan = (emblem.span * plate.height) / emblem.width
+const emblemSpan = (emblem.span * emblem.height) / emblem.width
+
+function drawEmblem(c) {
+  c.fillStyle = '#c4161c'
+  c.fillRect(0, 0, emblem.width, emblem.height)
+  c.fillStyle = '#f6f6f4'
+  c.beginPath()
+  c.ellipse(256, 192, 236, 172, 0, 0, Math.PI * 2)
+  c.fill()
+  c.fillStyle = '#c4161c'
+  for (const x of [138, 256, 374]) {
+    c.beginPath()
+    c.moveTo(x, 84)
+    c.lineTo(x + 59, 192)
+    c.lineTo(x, 300)
+    c.lineTo(x - 59, 192)
+    c.fill()
+  }
+}
+
+function drawPlate(c, name, top) {
+  c.fillStyle = '#c4161c'
+  c.fillRect(0, top, emblem.width, plate.height)
+  c.fillStyle = 'white'
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.font = '700 54px Arial'
+  c.fillText(name, 256, top + plate.height / 2 + 3, 480)
+}
+
 function boardAtlas(names) {
   const canvas = document.createElement('canvas')
-  canvas.width = 256
-  canvas.height = 256 * names.length
+  canvas.width = emblem.width
+  canvas.height = emblem.height + plate.height * names.length
   const c = canvas.getContext('2d')
-  names.forEach((name, i) => {
-    const top = i * 256
-    c.fillStyle = '#d52b1e'
-    c.fillRect(0, top, 256, 256)
-    c.fillStyle = 'white'
-    c.textAlign = 'center'
-    c.font = '800 128px Arial'
-    c.fillText('M', 128, top + 140)
-    c.font = '700 30px Arial'
-    c.fillText('METRO', 128, top + 182, 230)
-    c.font = '600 28px Arial'
-    c.fillText(name, 128, top + 228, 236)
-  })
+  drawEmblem(c)
+  names.forEach((name, i) => drawPlate(c, name, emblem.height + i * plate.height))
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
-  map.anisotropy = 4
+  map.anisotropy = 8
   return map
 }
 
@@ -98,18 +120,47 @@ function railings(entrance) {
   return parts
 }
 
-function enclosure(entrance) {
-  const { halfLength: l, halfWidth: w } = metroSize
-  const pole = box(entrance, [0.09, 2.1, 0.09], [l - 0.1, 1.05, w + 0.35], 0x3c4348)
-  return mergeGeometries([...stairwell(entrance), ...railings(entrance), pole])
+const signSpot = { t: metroSize.halfLength - 0.1, o: metroSize.halfWidth + 0.35 }
+
+function tinted(geometry, entrance, center, color) {
+  const plain = geometry.toNonIndexed()
+  const tint = new T.Color(color)
+  plain.setAttribute('color', new T.Float32BufferAttribute(Array(plain.attributes.position.count).fill([tint.r, tint.g, tint.b]).flat(), 3))
+  plain.deleteAttribute('uv')
+  return placed(plain, entrance, center)
 }
 
-function board(entrance, row, rows) {
-  const { halfLength: l, halfWidth: w } = metroSize
-  const geometry = new T.PlaneGeometry(0.82, 0.82)
-  const uv = geometry.attributes.uv
-  for (let i = 0; i < uv.count; i++) uv.setY(i, (rows - row - 1 + uv.getY(i)) / rows)
-  return placed(geometry, entrance, [l - 0.1, 2.5, w + 0.35])
+function totem(entrance) {
+  const { t, o } = signSpot
+  const ring = new T.TorusGeometry(0.5, 0.035, 8, 40).scale(emblem.span / 1.06, emblemSpan / 1.06, 1.6)
+  return [
+    tinted(new T.CylinderGeometry(0.045, 0.055, emblem.y - emblemSpan / 2, 12), entrance, [t, (emblem.y - emblemSpan / 2) / 2, o], 0x5b6267),
+    tinted(new T.CylinderGeometry(0.12, 0.12, 0.03, 12), entrance, [t, 0.015, o], 0x5b6267),
+    tinted(ring, entrance, [t, emblem.y, o], 0x4b5156),
+    box(entrance, [emblem.span + 0.03, plateSpan + 0.03, 0.05], [t, plate.y, o], 0x4b5156),
+  ]
+}
+
+function enclosure(entrance) {
+  return mergeGeometries([...stairwell(entrance), ...railings(entrance), ...totem(entrance)])
+}
+
+function signFaces(entrance, row, rows) {
+  const total = emblem.height + plate.height * rows
+  const face = (geometry, y, out, yaw, map) => {
+    const { uv } = geometry.attributes
+    for (let i = 0; i < uv.count; i++) uv.setY(i, map(uv.getY(i)))
+    return placed(geometry.toNonIndexed(), entrance, [signSpot.t - out, y, signSpot.o], yaw)
+  }
+  const top = (pixels) => 1 - pixels / total
+  return [0, Math.PI].flatMap((yaw) => {
+    const out = yaw ? -0.03 : 0.03
+    const oval = new T.CircleGeometry(0.5, 40).scale(emblem.span * 0.94, emblemSpan * 0.94, 1)
+    return [
+      face(oval, emblem.y, out, yaw, (v) => top(emblem.height * (1 - v))),
+      face(new T.PlaneGeometry(emblem.span, plateSpan), plate.y, out, yaw, (v) => top(emblem.height + plate.height * (row + 1 - v))),
+    ]
+  })
 }
 
 export function metroEntrances(scene, places) {
@@ -122,10 +173,7 @@ export function metroEntrances(scene, places) {
   )
   structure.castShadow = structure.receiveShadow = true
   const boards = mergeGeometries(
-    entrances.flatMap((e) => {
-      const row = names.indexOf(e.station)
-      return [board(e, row, names.length), turnAround(board(e, row, names.length), e)]
-    }),
+    entrances.flatMap((entrance) => signFaces(entrance, names.indexOf(entrance.station), names.length)),
   )
   const signs = new T.Mesh(boards, new T.MeshBasicMaterial({ map: boardAtlas(names) }))
   scene.add(structure, signs)
@@ -135,19 +183,4 @@ export function metroEntrances(scene, places) {
 function openPits(entrances, car) {
   const nearest = [...entrances].sort((a, b) => distance(a, car) - distance(b, car)).slice(0, pits.value.length)
   nearest.forEach(({ x, z, dx, dz }, i) => pits.value[i].set(x, z, dx, dz))
-}
-
-function turnAround(geometry, entrance) {
-  const position = geometry.attributes.position
-  const { halfLength: l, halfWidth: w } = metroSize
-  const cx = entrance.x + entrance.dx * (l - 0.1) - entrance.dz * (w + 0.35)
-  const cz = entrance.z + entrance.dz * (l - 0.1) + entrance.dx * (w + 0.35)
-  const nx = entrance.dx * 0.04,
-    nz = entrance.dz * 0.04
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i),
-      z = position.getZ(i)
-    position.setXYZ(i, 2 * cx - x + nx, position.getY(i), 2 * cz - z + nz)
-  }
-  return geometry
 }

@@ -3,6 +3,21 @@ import { along, across, point, distance } from './rules.js'
 import { clamp } from './drive.js'
 import { stopPole } from './stop-signs.js'
 
+export const isTaxi = (a) =>
+  !a.bus && !a.bike && !a.motorcycle && !a.police && !a.model && Math.floor(a.seed) % 6 === 0
+
+export function trafficLane(s, actor, index) {
+  if (!s.busMask || s.busLaneOpen || actor.bike || actor.police || isTaxi(actor)) return index
+  const count = s.oneWay ? s.lanes : Math.floor(s.lanes / 2)
+  const allowed = (i) => !!(s.busMask & (1 << i)) === !!actor.bus
+  if (allowed(index)) return index
+  for (let d = 1; d < count; d++) {
+    if (index + d < count && allowed(index + d)) return index + d
+    if (index >= d && allowed(index - d)) return index - d
+  }
+  return index
+}
+
 export function busStops(network, routes, locations) {
   const edges = Map.groupBy(routes, (e) => e.s)
   const stops = []

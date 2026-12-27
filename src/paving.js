@@ -13,21 +13,23 @@ export function isConcrete({ lanes, name }) {
   return fraction(sum * 0.6180339) < 0.42
 }
 
-export const isCobbled = ({ name, x, z, u, v }) =>
-  /Pedro de Valdivia$/.test(name) && districtAt({ x: (x + u) / 2, z: (z + v) / 2 }) === 'pedroDeValdivia'
+export const monttBlock = ({ name, z, v }) => name === 'Av. Manuel Montt' && Math.min(z, v) >= 988 && Math.max(z, v) <= 1167
 
-export const roadTone = (s) => (isConcrete(s) ? concreteTone : asphaltTone)
+export const isCobbled = (s) =>
+  monttBlock(s) || (/Pedro de Valdivia$/.test(s.name) && districtAt({ x: (s.x + s.u) / 2, z: (s.z + s.v) / 2 }) === 'pedroDeValdivia')
+
+export const roadTone = (s) => (isConcrete(s) && !isCobbled(s) ? concreteTone : asphaltTone)
 
 export function paveRoad(asphalt, s, wear) {
   const { length, width, laneWidth } = s
-  const concrete = isConcrete(s)
+  const cobbled = isCobbled(s)
+  const concrete = isConcrete(s) && !cobbled
   const lanes = (2 * width) / laneWidth
   for (let i = 0; i < length; i += 9) {
     const start = i - 0.01,
       end = Math.min(length, i + 9) + 0.01
     asphalt.strip(s, start, end, 0, 2 * width, concrete ? -0.006 : 0, roadTone(s))
-    const cobbled = isCobbled(s)
-    const [from, to] = concrete ? [start / 4.2, end / 4.2] : cobbled ? [start, end] : [wear(start), wear(end)]
+    const [from, to] = concrete ? [start / 4.2, end / 4.2] : cobbled ? [s.start + start, s.start + end] : [wear(start), wear(end)]
     const base = cobbled ? cobbleMark : 0
     asphalt.uv.splice(-8, 8, from, base + lanes, to, base + lanes, to, base, from, base)
   }

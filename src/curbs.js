@@ -71,11 +71,30 @@ export function sidewalkCuts(start, stop, reachAt) {
   return cuts
 }
 
-export function drawSidewalk(b, s, side, { start, stop, edgeOf, lawnAt }) {
+function drivewayCuts(s, side, stations) {
+  const ramps = []
+  for (const station of stations) {
+    if (Math.abs(across(s, station)) > s.width + 45 || Math.abs(along(s, station) - s.length / 2) > s.length / 2 + 45) continue
+    const curb = point(s, 0, side * s.width)
+    const cos = station.canopy.dx * s.dx + station.canopy.dz * s.dz
+    if (Math.abs(cos) < 0.5) continue
+    for (const ramp of station.ramps) {
+      const center = (ramp - along(station.canopy, curb)) / cos
+      if (center < -6 || center > s.length + 6) continue
+      if (!station.holds(point(s, center, side * (s.width + 0.18)))) continue
+      ramps.push({ center, half: station.rampWidth / (2 * Math.abs(cos)) })
+    }
+  }
+  return ramps
+}
+
+export function drawSidewalk(b, s, side, { start, stop, edgeOf, lawnAt, stations = [] }) {
+  const ramps = drivewayCuts(s, side, stations)
+  const lowered = (t) => ramps.some(({ center, half }) => Math.abs(t - center) <= half + 0.001)
   const { width } = s
   const at = (t, o, y) => {
     const { x, z } = point(s, t, side * (width + o))
-    return [x, y, z]
+    return [x, y === pavement && !o && lowered(t) ? 0.015 : y, z]
   }
   const reachAt = (t) => openReach((o) => edgeOf(t, side * (width + o)))
   const top = (t, end, inner, outer, tone, mark) => {
@@ -93,6 +112,10 @@ export function drawSidewalk(b, s, side, { start, stop, edgeOf, lawnAt }) {
   }
   if (stop - start < 5 && reachAt((start + stop) / 2) < 1.2) return
   const cuts = sidewalkCuts(start, stop, reachAt)
+  for (const { center, half } of ramps)
+    for (const d of [-half - 0.55, -half, half, half + 0.55])
+      if (center + d > start && center + d < stop) cuts.push(center + d)
+  if (ramps.length) cuts.sort((a, b) => a - b)
   let from = reachAt(start)
   for (const [i, end] of cuts.slice(1).entries()) {
     const t = cuts[i],
@@ -104,7 +127,7 @@ export function drawSidewalk(b, s, side, { start, stop, edgeOf, lawnAt }) {
     if (edgeOf(middle, side * (width - 0.18)) >= 0.1) b.strip(s, t, end, side * (width - 0.18), 0.36, 0.003, gutterTone)
     const median = Math.min(...reaches) < sidewalkReach || edgeOf(middle, side * (width + sidewalkReach)) < 5
     const planted = median && lawnAt(point(s, middle, side * (width + Math.min(1.4, Math.max(...reaches)))))
-    const painted = planted ? null : curbTone(s, middle, side)
+    const painted = planted || lowered(t) || lowered(end) ? null : curbTone(s, middle, side)
     b.face(at(t, 0, -0.095), at(end, 0, -0.095), at(end, 0, pavement), at(t, 0, pavement), painted ?? curbSide)
     if (Math.min(...reaches) === sidewalkReach)
       b.face(at(t, sidewalkReach, -0.095), at(end, sidewalkReach, -0.095), at(end, sidewalkReach, pavement), at(t, sidewalkReach, pavement), curbSide)

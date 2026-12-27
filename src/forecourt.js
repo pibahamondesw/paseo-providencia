@@ -1,12 +1,12 @@
 import * as T from 'three'
-import { point } from './rules.js'
-import { pavement } from './terrain.js'
-import { fuels } from './stations.js'
+import { across, along, point } from './rules.js'
+import { elevation, pavement } from './terrain.js'
+import { ceiling, fuels } from './stations.js'
 import { lerp } from './drive.js'
+import { newTread } from './tread.js'
 
-const ceiling = 4.55
 const fascia = 0.8
-const slab = pavement + 0.006
+const slab = pavement + 0.018
 const concrete = [0xa8a59e, 0xa29f98],
   steel = 0x9aa1a8,
   pale = 0xdfe2e4,
@@ -16,26 +16,33 @@ const concrete = [0xa8a59e, 0xa29f98],
 const nozzleTones = [0x2f9e58, 0x2768b8, 0xd8392f, 0x22252a]
 
 function paving({ solid }, { columns, at, ramps, rampWidth }) {
-  for (const { t, back, start, street } of columns) {
-    const quad = (u0, u1, y, color, w = 0.5) => {
-      const p = (d, u) => {
-        const { x, z } = at(t + d * w, u)
-        return [x, y, z]
-      }
-      solid.face(p(-1, u0), p(1, u0), p(1, u1), p(-1, u1), color, 1, 1, true)
+  const byPosition = new Map(columns.map((column) => [column.t, column]))
+  const edge = (column, side) => {
+    const next = byPosition.get(column.t + side) ?? column
+    const start = (column.start + next.start) / 2
+    const street = (column.street + next.street) / 2
+    const back = (column.back + next.back) / 2
+    return (fraction) => {
+      const u = fraction < 0 ? back : lerp(start, street, fraction)
+      const p = at(column.t + side / 2, u)
+      return [p.x, slab, p.z]
     }
-    const tone = concrete[Math.abs(Math.floor(t / 4)) % 2]
-    quad(back, start, slab, tone)
-    if (Math.abs(t) % 4 < 0.5) quad(back, start, slab + 0.003, 0x8d8a84, 0.018)
-    const ramp = ramps.find((r) => Math.abs(r - t) < rampWidth / 2)
-    if (ramp === undefined) continue
-    quad(start - 0.05, street - 0.35, slab, 0xb9b6ae)
-    const lip = (d, u, y) => {
-      const { x, z } = at(t + d / 2, u)
-      return [x, y, z]
+  }
+  for (const column of columns) {
+    const left = edge(column, -1), right = edge(column, 1)
+    const strip = (a, b, color, lift = 0) => {
+      const corners = [left(a), right(a), right(b), left(b)]
+      for (const p of corners) p[1] += lift
+      solid.face(...corners, color, 1, 1, true)
     }
-    solid.face(lip(-1, street - 0.36, slab), lip(1, street - 0.36, slab), lip(1, street + 0.25, 0.012), lip(-1, street + 0.25, 0.012), 0xaaa79f, 1, 1, true)
-    quad(start - 0.2, start - 0.05, slab + 0.004, yellow)
+    strip(-1, 0, concrete[Math.abs(Math.floor(column.t / 4)) % 2])
+    if (!ramps.some((r) => Math.abs(r - column.t) < rampWidth / 2)) continue
+    strip(0, 0.78, 0xb9b6ae)
+    const stripe = (u, f) => {
+      const a = left(u), b = right(u)
+      return [lerp(a[0], b[0], f), slab + 0.006, lerp(a[2], b[2], f)]
+    }
+    solid.face(stripe(0.21, 0.25), stripe(0.21, 0.75), stripe(0.75, 0.75), stripe(0.75, 0.25), 0xeeeae0, 1, 1, true)
   }
 }
 
@@ -43,7 +50,7 @@ function rampArrows({ solid }, { columns, at, ramps, canopy }) {
   for (const [i, ramp] of ramps.entries()) {
     const { start } = columns.reduce((a, b) => (Math.abs(b.t - ramp) < Math.abs(a.t - ramp) ? b : a))
     const inward = i ? -1 : 1
-    const tip = start - 1.5 - (i ? 1.5 : 0) * 0
+    const tip = start - 1.5
     const p = (t, u) => {
       const { x, z } = at(ramp + t, u)
       return [x, slab + 0.006, z]
@@ -59,6 +66,11 @@ function rampArrows({ solid }, { columns, at, ramps, canopy }) {
 function roof({ solid, lights, pool }, station) {
   const { canopy, brand, at, rows } = station
   const { x, z, yaw, length, depth } = canopy
+  const underside = (t, u) => {
+    const p = at(t * length / 2, u * depth / 2 * canopy.front)
+    return [p.x, ceiling, p.z]
+  }
+  solid.face(underside(-1, -1), underside(1, -1), underside(1, 1), underside(-1, 1), pale)
   solid.block(x, ceiling, z, depth - 0.3, 0.14, length - 0.3, pale, yaw)
   solid.block(x, ceiling + 0.02, z, depth, fascia, length, steel, yaw)
   solid.block(x, ceiling + 0.14, z, depth + 0.07, 0.3, length + 0.07, brand.band, yaw)
@@ -318,21 +330,29 @@ export function stationSigns(scene, stations, elevation) {
 
 export function forecourtScenes({ place, box, rod, glow, person, auto }) {
   const origin = { x: 0, z: 0 }
-  function hose({ from, to, plugged }) {
+  const nozzleHand = new T.Vector3()
+  function hose({ from, to, frame, side }) {
     place(from, 0, 1, 0)
-    const top = [0, 1.95, 0],
-      end = [to.x - from.x, to.y ?? 1.05, to.z - from.z]
-    const span = Math.hypot(end[0], end[2])
-    const sag = Math.max(0.2, 1.15 - span * 0.12)
-    const at = (f) => [end[0] * f, Math.max(0.2, lerp(top[1], end[1], f) - Math.sin(Math.PI * f) * sag), end[2] * f]
-    for (let i = 0; i < 12; i++) rod(dark, ...at(i / 12), ...at((i + 1) / 12), 0.042)
-    const [x, y, z] = end
-    if (plugged) {
-      const inward = Math.atan2(end[0], end[2])
-      box(nozzleTones[1], x + Math.sin(inward) * 0.02, y + 0.03, z, 0.09, 0.1, 0.24, 0.3, inward)
-    } else box(nozzleTones[1], x, y, z, 0.08, 0.12, 0.22)
+    const span = Math.hypot(to.x - from.x, to.z - from.z)
+    const sag = Math.max(0.38, 0.99 - span * 0.1)
+    const bend = Math.sign(along(frame, from) - along(frame, to)) * Math.min(0.48, span * 0.3)
+    const at = (f) => {
+      const arc = Math.sin(Math.PI * f)
+      const p = { x: lerp(from.x, to.x, f) + frame.dx * arc * bend, z: lerp(from.z, to.z, f) + frame.dz * arc * bend }
+      const clearance = Math.max(0, 1.08 - side * across(frame, p))
+      const bow = side * Math.max(clearance * Math.min(1, (1 - f) * 8), arc * 0.035)
+      const y = Math.max(0.22, lerp(2.12, to.y, f) - arc * sag)
+      return [p.x - from.x - frame.dz * bow, y, p.z - from.z + frame.dx * bow]
+    }
+    for (let i = 0; i < 16; i++) rod(dark, ...at(i / 16), ...at((i + 1) / 16), 0.034)
+    const [x, y, z] = at(1)
+    const yaw = Math.atan2(-frame.dz * side, frame.dx * side)
+    const grip = (distance, rise) => [x - frame.dz * side * distance, y + rise, z + frame.dx * side * distance]
+    box(nozzleTones[1], x, y, z, 0.08, 0.085, 0.16, 0.32, yaw)
+    rod(dark, ...grip(0.03, -0.01), ...grip(0.1, -0.12), 0.038)
+    rod(dark, ...grip(0.1, -0.12), ...grip(-0.05, -0.04), 0.016)
+    rod(steel, ...grip(-0.06, 0.015), ...grip(-0.15, 0.055), 0.032)
   }
-  const handOf = ({ x, z, yaw }) => ({ ...point({ x, z, dx: Math.sin(yaw), dz: -Math.cos(yaw) }, 0.42, 0.3), y: 1.02 })
   return (forecourt, car, { time, visible, levelAt }) => {
     for (const station of forecourt.nearby()) {
       const crew = forecourt.crewOf(station)
@@ -340,7 +360,7 @@ export function forecourtScenes({ place, box, rod, glow, person, auto }) {
       const attending = service && station.bays.some((bay) => bay.pump === service.bay.pump)
       for (const guest of crew.guests) if (visible(guest, 140)) auto(guest, true)
       const watch = crew.guests[0]
-      const seat = { seed: crew.seed, uniform: station.brand.uniform, ground: pavement, activity: null }
+      const seat = { seed: crew.seed, uniform: station.brand.uniform, ground: slab, activity: null }
       const reachOf = (spot) => levelAt(Math.hypot(spot.x - car.x, spot.z - car.z))
       if (watch) {
         const frame = { ...watch }
@@ -349,17 +369,22 @@ export function forecourtScenes({ place, box, rod, glow, person, auto }) {
         const worker = { ...beside, yaw: Math.atan2(inlet.x - beside.x, beside.z - inlet.z), ...seat, walk: true, reach: 1, look: Math.sin(time * 0.6) * 0.6 }
         if (visible(worker, 115)) {
           person(worker, 0, reachOf(worker))
-          hose({ from: point({ ...watch.pump, dx: watch.dx, dz: watch.dz }, -0.4), to: inlet, plugged: true })
+          hose({ from: point({ ...watch.pump, dx: watch.dx, dz: watch.dz }, -0.4), to: inlet, frame, side: watch.pumpSide })
         }
       }
       const post = attending
         ? service.attendant()
         : { ...point({ ...station.pumps.at(-1), dx: station.canopy.dx, dz: station.canopy.dz }, 1.15), yaw: station.canopy.yaw + 1.2, step: 0, speed: 0, idle: true, ground: pavement }
-      const worker = { ...post, ...seat, walk: true, seed: crew.seed + 11.3 }
+      const worker = { ...post, ...seat, nozzleHand, walk: true, tread: (crew.tread ??= newTread()), seed: crew.seed + 11.3 }
+      const axis = station.canopy
+      const lengthwise = along(axis, worker)
+      const onIsland = Math.abs(lengthwise) < station.islandEnds[1] + 0.55 &&
+        station.pumps.some((p) => Math.abs(across(axis, worker) - across(axis, p)) < 0.62)
+      if (onIsland) worker.ground += 0.17
       if (!visible(worker, 115)) continue
       person(worker, worker.step, reachOf(worker))
       if (!attending) continue
-      const line = service.hose(handOf(worker))
+      const line = service.hose({ x: nozzleHand.x, y: nozzleHand.y - elevation(worker.x, worker.z), z: nozzleHand.z })
       if (line) hose(line)
       const { pump } = service.bay
       place(pump, station.canopy.yaw, 1, pavement + 1.62)

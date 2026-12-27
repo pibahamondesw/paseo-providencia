@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
+import { pavement } from '../src/terrain.js'
 import { streetNetwork } from '../src/drive.js'
 import { curbTone, drawSidewalk, openReach, sidewalkReach } from '../src/curbs.js'
 import { paintCorner } from '../src/corners.js'
@@ -74,4 +75,21 @@ test('Casi todos los paraderos tienen nombre y recorridos', () => {
   const stops = Object.values(detail.stops)
   const complete = stops.filter(([name, , routes]) => name && routes.length)
   assert.ok(complete.length / stops.length > 0.9, `${complete.length} de ${stops.length}`)
+})
+
+test('Solo baja la solera frente al acceso del surtidor y conserva el color fuera de él', () => {
+  const [road] = streetNetwork([['Avenida', 4, [[0, 0], [30, 0]], 1]]).segments
+  const station = { x: 15, z: 15, canopy: { x: 15, z: 15, dx: 1, dz: 0 }, ramps: [0], rampWidth: 6, holds: () => true }
+  const heights = new Map()
+  const batch = {
+    uv: [],
+    strip() {},
+    face(p, q, r, v, tone) {
+      if (v[2] === road.width && p[1] < 0) heights.set(v[0], [v[1], tone])
+    },
+  }
+  drawSidewalk(batch, road, 1, { start: 0, stop: 30, edgeOf: () => 10, lawnAt: () => false, stations: [station] })
+  assert.deepEqual(heights.get(2), [pavement, curbTone(road, 2)])
+  assert.deepEqual(heights.get(14), [0.015, 0xa09c93])
+  assert.deepEqual(heights.get(24), [pavement, curbTone(road, 24)])
 })

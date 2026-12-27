@@ -1,7 +1,8 @@
 import * as T from 'three'
-import { humpHeight, point } from './rules.js'
+import { humpHeight, leftLaneOffset, point } from './rules.js'
+import { litPaint } from './surfaces.js'
 
-const symbols = ['stop', 'yield', 'bump', 'cross', 20, 30, 40, 50, 60, 70]
+const symbols = ['stop', 'yield', 'bump', 'cross', 20, 30, 40, 50, 60, 70, 'bus']
 export function signTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 256 * symbols.length
@@ -29,7 +30,12 @@ export function signTexture() {
     ctx.font = '900 72px Arial'
     const red = '#db1623',
       ink = '#141b21'
-    if (type === 'stop') {
+    if (type === 'bus') {
+      ctx.fillStyle = '#efb842'
+      ctx.font = '900 102px Arial'
+      ctx.fillText('SOLO', 0, -58, 218)
+      ctx.fillText('BUS', 0, 60, 210)
+    } else if (type === 'stop') {
       shape(8, 127, Math.PI / 8, red, 'white', 9)
       ctx.fillStyle = 'white'
       ctx.fillText('PARE', 0, 6, 199)
@@ -71,6 +77,26 @@ export function signTexture() {
   return map
 }
 
+export function busMarkings(batch, s, cross) {
+  const count = s.oneWay ? s.lanes : Math.floor(s.lanes / 2)
+  for (const sign of s.oneWay ? [s.oneWay] : [-1, 1]) {
+    for (let i = 0; i < count; i++) {
+      if (!(s.busMask & (1 << i))) continue
+      const offset = s.width - (i + 0.5) * s.laneWidth
+      for (let t = 22 - (s.start % 45); t < s.length - 3; t += 45) {
+        if (t < 3 || cross(t, sign * offset) < 4 || s.marks.some((m) => Math.abs(t - m.t) < 7)) continue
+        const corner = (side, end) => {
+          const p = point(s, t + end * sign * 2.55, sign * (offset + side * 1.15))
+          return [p.x, 0.018, p.z]
+        }
+        batch.face(corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), 0xe6e5dc)
+        const left = symbols.indexOf('bus') / symbols.length
+        batch.uv.splice(-8, 8, left, 0, 1, 0, 1, 1, left, 1)
+      }
+    }
+  }
+}
+
 export function panel(batch, m, offset, t, type) {
   const i = symbols.indexOf(type)
   if (i === -1) return
@@ -84,23 +110,44 @@ export function panel(batch, m, offset, t, type) {
   batch.uv.splice(-8, 8, l, 0, r, 0, r, 1, l, 1)
 }
 
-export const signFace = {
+export const signFace = (lighting) => ({
   key: () => 'one sided sign',
   compile(shader) {
+    litPaint(shader, lighting)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\nif(!gl_FrontFacing)diffuseColor.rgb=vec3(.33,.35,.36);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(!gl_FrontFacing)totalEmissiveRadiance=vec3(0.);')
   },
-}
+})
 
 export function signalHeads(m) {
   const heads = [[m.post, 3.7, -1.65]]
-  if (m.width > 5) heads.push([m.oneWay ? 0 : 2.3, 5.72, -1.65])
-  if (m.repeater) heads.push([m.repeater.offset, 3.7, m.repeater.t])
+  if (m.leftTurn) {
+    const lane = leftLaneOffset(m)
+    heads.push([lane, 5.72, -1.65, true], [lane + m.s.laneWidth, 5.72, -1.65])
+  } else if (m.width > 5) heads.push([m.oneWay ? 0 : 2.3, 5.72, -1.65])
+  if (m.repeater) {
+    heads.push([m.repeater.offset, 3.7, m.repeater.t])
+    if (m.leftTurn) heads.push([m.repeater.offset - 0.76, 3.7, m.repeater.t, true])
+  }
   return heads
 }
 
-export function paintControl(b, panels, sign, m) {
+function paintLeftTurn(b, m, white) {
+  const lane = leftLaneOffset(m)
+  const corner = (t, side) => {
+    const p = point(m, t, lane + side)
+    return [p.x, 0.023, p.z]
+  }
+  b.strip(m, -12, -8.3, lane + 0.4, 0.33, 0.023, white)
+  b.strip(m, -8.3, -7.8, lane + 0.14, 0.85, 0.023, white)
+  b.face(corner(-9, -0.285), corner(-7.1, -0.285), corner(-8.05, -1.15), null, white)
+  if (m.leftTurn !== 'shared') return
+  b.strip(m, -7.8, -6.6, lane + 0.4, 0.33, 0.023, white)
+  b.face(corner(-6.6, 0), corner(-6.6, 0.8), corner(-5.4, 0.4), null, white)
+}
+
+export function paintControl(b, panels, m) {
   const w = m.width
   const block = (t, o, y, width, height, depth, color) => {
     const { x, z } = point(m, t, o)
@@ -143,22 +190,22 @@ export function paintControl(b, panels, sign, m) {
       b.strip(m, -2.46, -2.05, o, 0.52, 0.023, white)
   } else b.strip(m, -2.46, -2.05, half, span - 0.42, 0.023, white)
   if (m.type === 'light') {
+    if (m.leftTurn) paintLeftTurn(b, m, white)
     for(const {x,z,shared,side} of m.pedestrians??[]){
       if(!shared)b.block(x,0,z,.11,2.98,.11,pole)
     }
-    for (const [o, h, t] of signalHeads(m)) {
+    let arm = false
+    for (const [o, h, t, arrow] of signalHeads(m)) {
       if (h > 5) {
-        block(t, (post + o) / 2, 6.42, Math.abs(post - o) + 0.21, 0.15, 0.16, pole)
+        if (!arm) block(t, (post + o) / 2, 6.42, Math.abs(post - o) + 0.21, 0.15, 0.16, pole)
+        arm = true
         block(t, o, 6.27, 0.11, 0.24, 0.11, pole)
+      } else if (arrow) {
+        block(t, o + 0.38, h, 0.88, 0.12, 0.12, pole)
       } else {
-        block(t, o, 0, 0.155, t < 0 && w > 5 ? 6.58 : m.crossStreet && o === post ? 5.55 : 4.55, 0.155, pole)
+        block(t, o, 0, 0.155, t < 0 && w > 5 ? 6.58 : 4.55, 0.155, pole)
         block(t, o, 0, 0.28, 0.62, 0.28, pole)
       }
-    }
-    const p = point(m, -1.65, post)
-    if (m.crossStreet) {
-      sign(m.s, p.x, p.z, 4.78)
-      sign(m.crossStreet, p.x, p.z, 5.27)
     }
   } else {
     block(-1.65, post, 0, 0.07, 3.14, 0.07, galvanized)

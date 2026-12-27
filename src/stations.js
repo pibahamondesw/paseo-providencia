@@ -15,6 +15,11 @@ export const fuels = [
   { grade: 'D', price: 1013 },
 ]
 
+export const ceiling = 4.55
+export function underCanopy({ canopy }, spot) {
+  return Math.abs(along(canopy, spot)) < canopy.length / 2 && Math.abs(across(canopy, spot)) < canopy.depth / 2
+}
+
 const sidewalk = 3.3
 const laneShift = 2.05
 const pumpGap = 6.6
@@ -173,13 +178,23 @@ function layout([name, canopyIndex, shopIndex], box, s, { network, buildings, bl
   const pillars = Array.from({ length: rows }, (_, row) => (row - (rows - 1) / 2) * pumpGap).flatMap((u) =>
     islandEnds.map((t) => ({ ...at(t, u), t, u, radius: 0.34, kind: 'post' })),
   )
-  const totem = verge(ramps[1] - rampWidth / 2 - 1.3, 1.1)
-  const flags = [0, 1.7].map((d) => verge(ramps[0] + rampWidth / 2 + 1.6 + d, 0.9)).filter(Boolean)
   const frontLane = Math.max(...reachable.map((bay) => bay.u))
+  const clearOfBays = (p, radius) => p && reachable.every((bay) =>
+    Math.abs(along(bay, p)) > 3 + radius || Math.abs(across(bay, p)) > 1.25 + radius)
+  const flags = [0, 1.7]
+    .map((d) => verge(ramps[0] + rampWidth / 2 + 1.6 + d, 0.9))
+    .filter((p) => clearOfBays(p, 0.1))
+  let totem
+  for (let t = ramps[1] - rampWidth / 2 - 1.3; t > ramps[0] + rampWidth / 2 + 1; t -= 0.5) {
+    const p = verge(t, 1.1)
+    if (!clearOfBays(p, 0.75) || flags.some((flag) => distance(p, flag) < 1.25)) continue
+    totem = p
+    break
+  }
   const [bedFrom, bedTo] = [ramps[0] + rampWidth / 2 + 0.6, ramps[1] - rampWidth / 2 - 2.4]
   const middle = columnAt((bedFrom + bedTo) / 2)
   const planter =
-    bedTo > bedFrom && middle?.start - frontLane > 3.4 ? { from: bedFrom, to: bedTo, u: (t) => (columnAt(t).start ?? middle.start) - 0.75 } : null
+    bedTo > bedFrom && (!totem || along(canopy, totem) > bedTo + 0.6) && middle?.start - frontLane > 3.4 ? { from: bedFrom, to: bedTo, u: (t) => (columnAt(t).start ?? middle.start) - 0.75 } : null
   const shopPath = shopIndex >= 0 ? buildings[shopIndex][1] : freeKiosk(canopy, at, blocked, network)
   const entrance = columnAt(ramps[0])
   const station = {

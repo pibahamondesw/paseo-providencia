@@ -1,12 +1,13 @@
 import { across, along } from './rules.js'
 
-const halfLength = (a) => (a.bus ? 5.23 : a.walk ? 0.3 : a.motorcycle || a.bike ? 1.07 : 2.15)
+const halfLength = (a) => (a.bus ? 5.5 : a.walk ? 0.3 : a.motorcycle || a.bike ? 1.07 : 2.15)
 const fraction = (value) => value - Math.floor(value)
 const turnOf = (edge, next) => edge.dx * next.dz - edge.dz * next.dx
 
 export function chooseContinuation(edge, actor) {
   if (edge.forks) return edge.forks[actor.lane < 0.5 ? 0 : 1]
   const { options } = edge
+  if (edge.leftTurn && !actor.bike && actor.lane >= (edge.s.oneWay ? edge.s.lanes : edge.s.lanes / 2) - 1.5) return edge.leftTurn
   if (!options || options.length < 2 || actor.bus || actor.seed === undefined) return edge.next
   const { lanes, oneWay } = edge.s
   const innermost = (oneWay ? lanes : Math.floor(lanes / 2)) - 1

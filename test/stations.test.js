@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { drive, spawn, streetNetwork } from '../src/drive.js'
-import { distance, point, streetRules } from '../src/rules.js'
+import { across, along, distance, point, streetRules } from '../src/rules.js'
 import { cityPlaces } from '../src/places.js'
-import { bayFor } from '../src/refuel.js'
+import { underCanopy } from '../src/stations.js'
+import { bayFor, refueling } from '../src/refuel.js'
 import data from '../public/providencia.json' with { type: 'json' }
 import detail from '../public/detalle.json' with { type: 'json' }
 
@@ -26,6 +27,7 @@ test('Cada bencinera tiene entrada, salida y surtidores fuera de la calzada', ()
     assert.ok(station.ramps[1] - station.ramps[0] > 4, name)
     for (const bay of station.bays) {
       assert.ok(station.holds(bay), name)
+      if (station.totem) assert.ok(Math.abs(along(bay, station.totem)) > 3.75 || Math.abs(across(bay, station.totem)) > 2, name)
       assert.equal(bayFor(station, bay)?.pump, bay.pump, name)
     }
     for (const pump of station.pumps) assert.ok(network.closest(pump.x, pump.z, null, true).edge > 0.5, name)
@@ -49,4 +51,21 @@ test('Detenerse algo corrido o centrado entre dos islas igual cuenta como llegar
       const car = { ...bay, ...point(bay, 0.8, shift) }
       if (station.holds(car)) assert.ok(bayFor(station, car), station.target.name)
     }
+})
+
+test('El surtidor y la boca del estanque quedan del mismo lado al entrar de frente o de reversa', () => {
+  for (const station of stations) {
+    assert.ok(underCanopy(station, station.canopy))
+    assert.ok(!underCanopy(station, point(station.canopy, station.canopy.length)))
+    for (const bay of station.bays)
+      for (const turn of [0, Math.PI]) {
+        const car = { ...bay, fuel: 45, yaw: bay.yaw + turn }
+        const service = refueling(car, bay)
+        for (let i = 0; i < 400 && service.phase !== 'fill'; i++) service.update(0.1)
+        const line = service.hose(service.attendant())
+        assert.ok(line?.plugged)
+        assert.ok(across(line.frame, line.to) * line.side > 0.8)
+        assert.ok(across(line.frame, line.from) * line.side > 1.4)
+      }
+  }
 })

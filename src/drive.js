@@ -11,9 +11,10 @@ export function randomSource(seed) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
 }
 
-export function streetNetwork(roads) {
+export function streetNetwork(roads, busLanes = {}) {
   const cells = new Map()
   const segments = []
+  const morningLanes = []
   for (const [road, [name, lanes, path, oneWay = 0, limit = 0]] of roads.entries()) {
     const laneWidth = lanes >= 4 ? 3.1 : lanes === 3 ? 3.4 : 3.74
     let start = 0
@@ -38,11 +39,13 @@ export function streetNetwork(roads) {
         lanes,
         road,
         laneWidth,
+        busMask: Math.abs(busLanes[road]?.[i - 1] ?? 0),
         width: (lanes * laneWidth) / 2,
         yaw: Math.atan2(dx, -dz),
         start,
         path,
       }
+      if (busLanes[road]?.[i - 1] < 0) morningLanes.push(s)
       segments.push(s)
       start += length
       for (
@@ -99,7 +102,14 @@ export function streetNetwork(roads) {
     }
   }
   roundCorners(segments, closest)
-  return { segments, closest, nearest, cells }
+  let rushHour
+  function updateBusLanes(hour) {
+    const active = hour >= 7.5 && hour < 10
+    if (active === rushHour) return
+    rushHour = active
+    for (const s of morningLanes) s.busLaneOpen = !active
+  }
+  return { segments, closest, nearest, cells, updateBusLanes }
 }
 
 export function spawn(network) {

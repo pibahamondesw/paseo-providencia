@@ -4,11 +4,12 @@ import data from '../public/providencia.json' with { type: 'json' }
 import { spawn, streetNetwork } from '../src/drive.js'
 import { across, point, streetRules } from '../src/rules.js'
 import { traffic } from '../src/traffic.js'
-import { busStops } from '../src/transit.js'
+import detail from '../public/detalle.json' with { type: 'json' }
+import { busStops, trafficLane } from '../src/transit.js'
 import { collision, overlaps } from '../src/impact.js'
 import { elevation, slope, riverChannel, bridge, railings } from '../src/terrain.js'
 
-const network = streetNetwork(data.roads)
+const network = streetNetwork(data.roads, detail.busLanes)
 const rules = streetRules(network, data.marks)
 rules.stops = busStops(network, rules.routes, data.busStops)
 
@@ -80,4 +81,28 @@ test('Las barandas de los puentes no invaden otras calzadas ni el bandejón', ()
     (s) => !s.name && Math.round(s.u) === -1515 && Math.round(s.v) === 475,
   )
   assert.ok(railings(passage, channel, network).length < 4)
+})
+
+test('En Providencia se reservan las dos pistas derechas para buses y taxis donde están demarcadas', () => {
+  const road = network.segments.find((s) => s.name === 'Av. Providencia' && s.busMask === 3 && s.lanes === 4)
+  assert.ok(road)
+  assert.equal(trafficLane(road, { seed: 7 }, 0), 2)
+  assert.equal(trafficLane(road, { seed: 6 }, 0), 0)
+  assert.equal(trafficLane(road, { bus: true }, 0), 0)
+  assert.equal(trafficLane(road, { motorcycle: true, seed: 6 }, 1), 2)
+  for (const s of network.segments) {
+    const count = s.oneWay ? s.lanes : Math.floor(s.lanes / 2)
+    assert.ok(s.busMask < 2 ** count)
+  }
+})
+
+test('Las pistas con restricción matinal permiten tráfico general fuera de su horario', () => {
+  const network = streetNetwork([['Prueba', 3, [[0, 0], [40, 0]], 1]], { 0: [-1] })
+  const [road] = network.segments
+  const car = { seed: 5 }
+  for (const [hour, index] of [[7, 0], [7.5, 1], [9.99, 1], [10, 0]]) {
+    network.updateBusLanes(hour)
+    assert.equal(trafficLane(road, car, 0), index)
+    assert.equal(road.busMask, 1)
+  }
 })

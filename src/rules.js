@@ -6,11 +6,36 @@ export const along = (s, p) => (p.x - s.x) * s.dx + (p.z - s.z) * s.dz
 export const across = (s, p) => (p.z - s.z) * s.dx - (p.x - s.x) * s.dz
 const dot = (a, b) => a.dx * b.dx + a.dz * b.dz
 
-export const cycleTime = (mark, time) => (time + mark.offset + mark.axis * 16) % (mark.period ?? 32)
+const mainCycle = 32,
+  arrowTime = 10
+export function cycleTime(mark, time) {
+  const period = mark.period ?? mainCycle
+  if (!mark.arrows) return (time + mark.offset + mark.axis * 16) % period
+  const t = (time + mark.offset) % period
+  return t >= mainCycle ? t : (t + mark.axis * 16) % mainCycle
+}
 
-export function phase(mark, time) {
+export function redTimeLeft(mark, time) {
   const t = cycleTime(mark, time)
-  return t < 12.5 ? 'green' : t < 15 ? 'yellow' : 'red'
+  if (t < 15) return 0
+  return Math.max(0, (mark.arrows ? mainCycle : mark.period ?? mainCycle) - t)
+}
+
+export function leftTurnLane(mark, actor) {
+  return !!mark.leftTurn && Math.abs(across(mark, actor) - leftLaneOffset(mark)) < mark.s.laneWidth / 2
+}
+
+export const leftLaneOffset = ({ s, width, oneWay }) => s.laneWidth / 2 - (oneWay ? width : 0)
+
+export function arrowPhase(mark, time) {
+  const t = cycleTime(mark, time) - mainCycle - arrowTime * (mark.arrowStage ?? 0)
+  return t < 0 || t >= 8.5 ? 'red' : t < 6.5 ? 'green' : 'yellow'
+}
+
+export function phase(mark, time, left = false) {
+  const t = cycleTime(mark, time)
+  const state = t < 12.5 ? 'green' : t < 15 ? 'yellow' : 'red'
+  return left && (mark.leftTurn === 'exclusive' || state === 'red') ? arrowPhase(mark, time) : state
 }
 
 export function pedestrianPhase(mark,time){
@@ -181,6 +206,12 @@ function mapFeatures(network, marks, groups) {
   return features
 }
 
+function removeArrow(mark) {
+  if (mark.leftTurn === 'exclusive') delete mark.turning.from.leftTurn
+  delete mark.leftTurn
+  delete mark.turning
+}
+
 function synchronize(controls) {
   const pending = new Set(controls.filter((m) => m.type === 'light'))
   for (const first of pending) {
@@ -215,7 +246,12 @@ function synchronize(controls) {
         m.offset = sorted[0].offset
       }
     }
-    for (const m of signals) m.period = Math.max(2, axes.length) * 16
+    if (axes.length > 2) for (const m of signals) removeArrow(m)
+    const protectedAxes = axes.filter((group) => group.some((m) => m.leftTurn))
+    for (const [stage, group] of protectedAxes.entries()) for (const m of group) m.arrowStage = stage
+    const arrows = protectedAxes.length
+    const period = arrows ? mainCycle + arrows * arrowTime : Math.max(2, axes.length) * 16
+    for (const m of signals) Object.assign(m, { period, arrows })
   }
 }
 
@@ -236,6 +272,7 @@ function farSignal(network, mark, nearby) {
   for (const m of nearby) {
     if (m.post) posts.push(point(m, m.type === 'bump' ? -9 : -1.65, m.post))
     if (m.repeater) posts.push(point(m, m.repeater.t, m.repeater.offset))
+    posts.push(...m.s.streetSigns)
   }
   const available = (p) =>
     along(mark, p) > along(mark, mark.center) + 1 && posts.every((q) => distance(p, q) > 0.85)
@@ -320,8 +357,8 @@ function liftSignalsFromLinks(routes, controls, place) {
 
 function namePlates(network, edge, mark, other) {
   if (!edge.s.name) return null
-  for (const t of [0.9, 1.6, -3.4]) {
-    const offset = roadside(network, mark, t, (p) => distance(p, point(mark, -1.65, mark.post)) > 1.2)
+  for (const t of [0.9, 1.6, 2.6, -3.4]) {
+    const offset = roadside(network, mark, t, (p) => distance(p, point(mark, -1.65, mark.post)) > 1.8)
     if (offset === null) continue
     const post = { ...point(mark, t, offset), other }
     edge.s.streetSigns.push(post)
@@ -334,6 +371,31 @@ const surveyedSignals = [
   [-251.3, 1685.3, 'Av. Antonio Varas'],
   [-239.8, 1694.5, 'Vasconia'],
 ]
+
+function facesOpposingLane(routes) {
+  const carriageways = Map.groupBy(routes.filter((e) => e.s.oneWay === e.sign && e.s.name), (e) => e.s.name)
+  return (edge) =>
+    !edge.s.oneWay ||
+    !!carriageways.get(edge.s.name)?.some((e) => {
+      const t = along(e, edge.to), gap = -across(edge, e)
+      return dot(e, edge) < -0.85 && t > -15 && t < e.length + 15 && gap > 3 && gap < 45
+    })
+}
+
+function leftTurnPlan({ exclusive = [], shared = [], banned = [] }, routes) {
+  const hasOpposingTraffic = facesOpposingLane(routes)
+  const reaches = (spots, edge, range) =>
+    spots.some(([x, z, dx, dz]) => distance(edge.to, { x, z }) < range && dot(edge, { dx, dz }) > 0.85)
+  return (edge) => {
+    const turn = edge.options?.find((next) => edge.dx * next.dz - edge.dz * next.dx < -0.68)
+    if (!turn) return
+    const { lanes, oneWay } = edge.s
+    const spare = lanes >= (oneWay ? 3 : 5), wide = lanes >= (oneWay ? 3 : 6), avenue = lanes >= (oneWay ? 2 : 4)
+    if (reaches(exclusive, edge, 40)) return (spare || hasOpposingTraffic(edge)) && { turn, kind: spare ? 'exclusive' : 'shared' }
+    if (!hasOpposingTraffic(edge) || reaches(banned, edge, 14)) return
+    if (reaches(shared, edge, 30) || (avenue && turn.s.lanes >= 2)) return { turn, kind: wide ? 'exclusive' : 'shared' }
+  }
+}
 
 function placeSurveyedSignals(network, routes, controls, place) {
   for (const [x, z, name] of surveyedSignals) {
@@ -349,8 +411,9 @@ function placeSurveyedSignals(network, routes, controls, place) {
   }
 }
 
-export function streetRules(network, marks = {}) {
+export function streetRules(network, marks = {}, leftTurns = null) {
   const { nodes, routes } = streetGraph(network.segments)
+  const planLeftTurn = leftTurns ? leftTurnPlan(leftTurns, routes) : () => null
   const rings = roundabouts(network.segments)
   const groups = junctions(nodes)
   const features = mapFeatures(network, marks, groups)
@@ -378,6 +441,14 @@ export function streetRules(network, marks = {}) {
     if (type !== 'exit') {
       mark.post = roadside(network, mark, type === 'bump' ? -9 : -1.65)
       if (mark.post === null) return
+      if (type === 'light') {
+        const plan = crossName && planLeftTurn(edge)
+        if (plan) {
+          mark.leftTurn = plan.kind
+          mark.turning = { from: edge, to: plan.turn }
+          if (plan.kind === 'exclusive') edge.leftTurn = plan.turn
+        }
+      }
       if (crossName && along(edge, position) > 40 && type !== 'yield' && type !== 'bump') {
         const candidate = roadside(network, mark, -30)
         if (
@@ -435,8 +506,7 @@ export function streetRules(network, marks = {}) {
       const mark = place(e, e.to, pos, type, axis, offset, other.s.name, paint)
       if (mark && type !== 'exit' && other.s.name && e.s.name !== other.s.name) {
         if (type === 'light') mark.crossStreet = other.s
-        const plates = type === 'light' ? mark : namePlates(network, e, mark, other.s)
-        if (e.s.name && plates) signed = true
+        if (namePlates(network, e, mark, other.s)) signed = true
       }
     }
     if (signed) continue
@@ -466,7 +536,7 @@ export function streetRules(network, marks = {}) {
     const nearby = controls.find(
       (c) =>
         c.type !== 'bump' &&
-        distance(position, c) < 13 &&
+        distance(position, c) < (c.leftTurn && c.s === s && type === 'light' ? 17 : 13) &&
         Math.abs(dot(s, c)) > 0.86 &&
         Math.abs(across(s, c)) < 2,
     )
@@ -505,11 +575,11 @@ export function streetRules(network, marks = {}) {
   placeSurveyedSignals(network, routes, controls, place)
   for (const m of controls) {
     if (!m.follows) continue
-    const { period, offset, axis } = m.follows
-    m.period = period
+    const { period, offset, axis, arrows } = m.follows
+    Object.assign(m, { period, arrows })
     for (const other of controls)
       if (other.type === 'light' && !other.follows && other !== m.follows && distance(other, m) < 30 && Math.abs(dot(other, m.follows)) < 0.72)
-        Object.assign(other, { period, offset, axis: 1 - axis })
+        Object.assign(other, { period, offset, arrows, axis: 1 - axis })
   }
   const cells = new Map()
   for (const item of controls) {

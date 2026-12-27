@@ -4,7 +4,8 @@ import { crowd } from '../src/crowd.js'
 import { streetNetwork } from '../src/drive.js'
 import { doorOpening, stroll } from '../src/people.js'
 import { cityPlaces } from '../src/places.js'
-import { distance } from '../src/rules.js'
+import { collectionDuration, collectionPose, restaurants, restaurantStop } from '../src/shops.js'
+import { distance, point } from '../src/rules.js'
 import data from '../public/providencia.json' with { type: 'json' }
 import detail from '../public/detalle.json' with { type: 'json' }
 
@@ -56,4 +57,22 @@ test('La puerta de un edificio sólo se abre cuando su visitante está junto a e
   assert.equal(doorOpening({ ...visitor, sidewalk: {} }), 0)
   assert.equal(doorOpening({ ...visitor, travelled: 3 }), 0)
   assert.equal(doorOpening({ ...visitor, hidden: true, pause: 5 }), 0)
+})
+
+test('El retiro llega a la puerta de Horus y evita las escaleras de Catapilcana', () => {
+  for (const shop of restaurants) {
+    const target = restaurantStop(network, shop)
+    const trip = { target, collect: true }
+    trip.duration = collectionDuration(trip, target)
+    for (let i = 1; i < 200; i++) {
+      trip.wait = trip.duration * i / 200
+      const pose = collectionPose(trip, target)
+      assert.ok(!places.onStairs(pose, 0.22), shop.name)
+      assert.ok(pose.velocity < 2.6)
+      if (i === 100 && shop.name === 'Horus Vegan') {
+        const entrance = point({ ...target.facade, ...target.outward }, 0.65, 4.4 - 1.85)
+        assert.ok(distance(pose, entrance) < 0.01)
+      }
+    }
+  }
 })

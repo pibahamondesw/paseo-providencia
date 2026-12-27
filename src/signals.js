@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { elevation } from './terrain.js'
-import { distance, pedestrianPhase, phase, point } from './rules.js'
+import { arrowPhase, distance, pedestrianPhase, phase, point } from './rules.js'
 import { signalHeads } from './signs.js'
 import { ledMaterial } from './glow.js'
 import { clamp } from './drive.js'
@@ -17,14 +17,18 @@ export const lampOf = (state) => lamps.find(([name]) => name === state)
 
 const visorShape = () => new T.CylinderGeometry(0.182, 0.175, 0.24, 14, 1, true, Math.PI - 1.95, 3.9).rotateX(Math.PI / 2)
 
-function figure(limbs) {
-  const head = new T.Shape().absarc(0, 0.112, 0.026, 0, Math.PI * 2)
+function figure(limbs, person = true) {
   const pieces = limbs.map((points) => new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))))
-  const geometry = new T.ShapeGeometry([head, ...pieces], 8)
+  if (person) pieces.push(new T.Shape().absarc(0, 0.112, 0.026, 0, Math.PI * 2))
+  const geometry = new T.ShapeGeometry(pieces, 8)
   const { position, uv } = geometry.attributes
   for (let i = 0; i < position.count; i++) uv.setXY(i, 0.5 + position.getX(i) * 2.6, 0.5 + position.getY(i) * 2.6)
   return geometry
 }
+
+const leftArrow = () =>
+  figure([[[-0.157, 0], [-0.033, 0.117], [0.004, 0.08], [-0.048, 0.03], [0.142, 0.03],
+    [0.142, -0.03], [-0.048, -0.03], [0.004, -0.08], [-0.033, -0.117]]], false)
 
 const standing = () =>
   figure([
@@ -69,6 +73,7 @@ export function trafficSignals(scene, { batch, root, halo }) {
   const plate = batch(new T.BoxGeometry(), 256)
   const visor = batch(visorShape(), 512, new T.MeshLambertMaterial({ side: T.DoubleSide }))
   const lens = batch(new T.CircleGeometry(0.5, 24), 768, ledMaterial())
+  const arrowLens = batch(leftArrow(), 36, ledMaterial())
   const still = batch(standing(), 192, ledMaterial())
   const stride = batch(walking(), 192, ledMaterial())
   const illuminate = streetGlow(scene)
@@ -99,18 +104,25 @@ export function trafficSignals(scene, { batch, root, halo }) {
   }
 
   function carLight(mark, time, dark) {
-    const state = phase(mark, time)
-    for (const [offset, height, t] of signalHeads(mark)) {
+    for (const [offset, height, t, arrow] of signalHeads(mark)) {
+      const state = arrow ? arrowPhase(mark, time) : phase(mark, time)
       const anchor = point(mark, t - 0.238, offset)
       stand(anchor.x, anchor.z, -mark.yaw)
       plate(border, 0, height, -0.121, 0.66, 1.58, 0.012)
       plate(housing, 0, height, -0.116, 0.61, 1.53, 0.016)
       body(housing, 0, height, -0.124, 0.43, 1.38, 0.24)
       for (const [name, rise, on, off] of lamps) {
-        const lit = name === state
+        const lit = name === state && !(arrow && name === 'red' && mark.leftTurn === 'shared')
         visor(housing, 0, height + rise, 0.11)
-        lens(lit ? on : off, 0, height + rise, 0, 0.33)
+        if (arrow) {
+          lens(0x0e1414, 0, height + rise, 0, 0.34)
+          arrowLens(lit ? on : off, 0, height + rise, 0.009, 1)
+        } else lens(lit ? on : off, 0, height + rise, 0, 0.33)
         if (!lit) continue
+        if (arrow) {
+          halo(off, 0, height + rise, 0.06, 0.8, 0.8, 1)
+          continue
+        }
         halo(on, 0, height + rise, 0.06, 0.7 + 1.1 * dark, 0.7 + 1.1 * dark, 1)
         const ahead = point(mark, t - 0.75, offset)
         sources.push({ ...ahead, y: elevation(ahead.x, ahead.z) + height + rise, color: on })
