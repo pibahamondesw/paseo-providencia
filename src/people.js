@@ -62,6 +62,7 @@ export function walker(path, options) {
     motion: 0,
     odometer: 0,
     aside: 0,
+    sway: 0,
     slip: { x: 0, z: 0 },
     ...options,
   }
@@ -107,11 +108,34 @@ function glide(person, change) {
   person.slip.z += z - target.z
 }
 
+const veer = 0.42
+
 function settleSlip(person, dt) {
   const far = Math.hypot(person.slip.x, person.slip.z)
-  const fade = Math.max(Math.exp(-dt * 2.2), 1 - (dt * 0.9) / (far || 1))
+  if (!far) return
+  const fade = Math.max(0, 1 - (dt * veer * Math.max(0, person.velocity)) / far)
   person.slip.x *= fade
   person.slip.z *= fade
+}
+
+function walkToSpot(person, dt) {
+  const { slip } = person
+  const far = Math.hypot(slip.x, slip.z)
+  if (far < 0.04) {
+    slip.x = slip.z = 0
+    return false
+  }
+  const step = Math.min(far, pickUpPace(person, Math.min(person.speed, 0.25 + far * 1.6), dt))
+  face(person, Math.atan2(-slip.x, slip.z), dt, 6)
+  slip.x -= (slip.x / far) * step
+  slip.z -= (slip.z / far) * step
+  return true
+}
+
+function faceTheWay(person, from, dt) {
+  const x = person.x - from.x,
+    z = person.z - from.z
+  if (Math.hypot(x, z) > dt * 0.25) face(person, Math.atan2(x, -z), dt, 5)
 }
 
 function pickUpPace(person, desired, dt) {
@@ -191,6 +215,10 @@ function reverse(person) {
   for (const member of person.group?.members ?? [person]) member.direction *= -1
 }
 
+function becomeSomeoneElse(person) {
+  person.seed = fraction(person.seed * 1.37 + 0.619) * 100
+}
+
 function turnAround(person) {
   if (!person.visits) {
     reverse(person)
@@ -201,6 +229,18 @@ function turnAround(person) {
   person.direction *= -1
   person.hidden = atDoor
   person.pause = atDoor ? 5 + ((person.seed * 13) % 16) : 0
+  if (atDoor && person.stairs) becomeSomeoneElse(person)
+}
+
+export function doorOpening(person) {
+  if (!person.door || person.stairs || person.sidewalk || person.mark) return 0
+  if (person.hidden) return clamp(1 - person.pause / 0.7, 0, 1)
+  return clamp(1.9 - person.travelled, 0, 1)
+}
+
+function depthOnStairs({ stairs, sidewalk, travelled }) {
+  if (!stairs || sidewalk) return 0
+  return stairs.depth * clamp((stairs.top - travelled) / (stairs.top - stairs.bottom), 0, 1)
 }
 
 function follow(person, { sidewalk, travelled, direction }) {
@@ -271,36 +311,85 @@ function keepWalking(person) {
   const direction = fraction(seed * 3.31 + person.crossed * 0.47) < 0.7 ? onward : -onward
   person.mark = null
   person.crossing = false
-  person.aside = 0
+  person.aside = person.sway = 0
   person.dodge = { x: 0, z: 0 }
   person.ground = pavement
   follow(person, { ...landing, direction })
 }
 
-function makeRoom(person, peers) {
-  let pace = 1,
-    aside = 0
-  for (const other of peers) {
-    if (other === person || other.leap || (person.group && other.group === person.group)) continue
-    const t = along(person, other),
-      o = across(person, other)
-    if (t < 0.05 || t > 2 || Math.abs(o) > 0.6) continue
-    const facing = person.dx * other.dx + person.dz * other.dz
-    const oncoming = facing < -0.3 && (other.motion ?? 0) > 0.2
-    aside = oncoming || o < 0 ? 0.4 : -0.4
-    if (!oncoming && t < 1 && Math.abs(o) < 0.4)
-      pace = Math.min(pace, Math.max(0.25, ((other.velocity ?? 0) * Math.max(0, facing)) / person.speed))
-  }
-  return { pace, aside }
+const shoulderRoom = 0.78,
+  foresight = 4.2,
+  widestStep = 0.62
+
+const onCourse = ({ x, z, course }) => ({ x, z, dx: Math.sin(course), dz: -Math.cos(course) })
+
+function encounter(person, other) {
+  const ahead = onCourse(person)
+  const t = along(ahead, other),
+    o = across(ahead, other)
+  if (t < -0.35 || t > 8 || Math.abs(o) > 1.6) return null
+  const pace = other.velocity ?? 0
+  const facing = ahead.dx * (other.dx ?? 0) + ahead.dz * (other.dz ?? 0)
+  const closing = person.speed - pace * facing
+  if (closing < 0.12) return null
+  const time = Math.max(0, t - 0.4) / closing
+  return time > foresight ? null : { t, o, time, facing, pace, oncoming: facing < -0.3 && pace > 0.2 }
 }
 
-function advanceOnPath(person, dt, peers) {
-  const { pace, aside } = makeRoom(person, peers)
-  person.aside += clamp(aside - person.aside, -dt * 0.7, dt * 0.7)
+function makeRoom(person, peers) {
+  let pace = 1,
+    aside = 0,
+    soonest = Infinity
+  for (const other of peers) {
+    if (other === person || other.leap || (person.group && other.group === person.group)) continue
+    const meeting = encounter(person, other)
+    if (!meeting) continue
+    const { t, o, time, facing, oncoming } = meeting
+    if (Math.abs(o) >= shoulderRoom) continue
+    if (!oncoming && t > 0.1 && t < 1 && Math.abs(o) < 0.36)
+      pace = Math.min(pace, Math.max(0.25, (meeting.pace * Math.max(0, facing)) / person.speed))
+    if (time >= soonest) continue
+    soonest = time
+    const side = oncoming && Math.abs(o) < 0.2 ? 1 : o > 0 ? -1 : 1
+    aside = person.aside + side * (shoulderRoom - Math.abs(o)) * (oncoming ? 0.7 : 1)
+  }
+  return { pace, aside: clamp(aside, -widestStep, widestStep) }
+}
+
+const parkedHalf = { length: 2.6, width: 0.97 }
+
+function roomPastParked(person, parked) {
+  let aside = null
+  const ahead = onCourse(person)
+  for (const vehicle of parked) {
+    const t = along(ahead, vehicle),
+      o = across(ahead, vehicle)
+    if (t < -parkedHalf.length - 0.4 || t > parkedHalf.length + 6 || Math.abs(o) > 2.6) continue
+    const { s, side } = person.sidewalk ?? {}
+    const towardsBuildings = s ? Math.sign(side * (s.dz * ahead.dz + s.dx * ahead.dx)) || 1 : Math.sign(-o) || 1
+    const clearance = o * towardsBuildings + parkedHalf.width + 0.42
+    if (clearance > 0) aside = person.aside + towardsBuildings * clearance
+  }
+  return aside
+}
+
+function driftAside(person, aside, dt) {
+  const limit = veer * person.velocity
+  const wanted = clamp((aside - person.aside) * 1.8, -limit, limit)
+  person.sway += clamp(wanted - person.sway, -dt * 0.9, dt * 0.9)
+  person.sway = clamp(person.sway, -limit, limit)
+  person.aside += person.sway * dt
+}
+
+function advanceOnPath(person, dt, peers, parked) {
+  const room = makeRoom(person, peers)
+  const { pace } = room
+  const aside = roomPastParked(person, parked) ?? room.aside
+  driftAside(person, aside, dt)
   const yaw = pathYaw(person)
   person.course += angle(yaw - person.course) * (1 - Math.exp(-dt * 5))
-  face(person, yaw, dt, 5)
   const turning = clamp(Math.cos(person.yaw - yaw) * 1.4, 0.12, 1)
+  if (turning < 1) face(person, yaw, dt, 5)
   const before = person.travelled
   const desired = person.speed * turning * (person.fleeing > 0 ? 2.3 : pace)
   person.travelled += person.direction * pickUpPace(person, desired, dt)
@@ -312,7 +401,7 @@ function advanceOnPath(person, dt, peers) {
   if (person.home) {
     person.outing += dt
     const { sidewalk, travelled } = person.home
-    if (person.outing > 25 && sidewalk === person.sidewalk && passed(person, before, travelled)) {
+    if (person.outing > (person.patience ?? 45) && sidewalk === person.sidewalk && passed(person, before, travelled)) {
       returnHome(person)
       return
     }
@@ -321,6 +410,33 @@ function advanceOnPath(person, dt, peers) {
     .crossings(person.sidewalk)
     .find((c) => passed(person, before, c.travelled) && wantsToCross(person, c.mark))
   if (crossing) waitToCross(person, crossing)
+}
+
+const strideBetweenStops = (person) => 45 + fraction(person.seed * 5.77 + (person.stops ?? 0) * 0.618) * 90
+
+function wantsToStop(person) {
+  if (!person.sidewalk || person.group || person.runner || person.child || person.dog || person.fleeing > 0) return false
+  person.nextStop ??= person.odometer + strideBetweenStops(person)
+  if (person.odometer < person.nextStop) return false
+  const { travelled, length, walkways, sidewalk } = person
+  const nearCorner = travelled < 7 || travelled > length - 7
+  return !nearCorner && !walkways.crossings(sidewalk).some((c) => Math.abs(c.travelled - travelled) < 5)
+}
+
+function lingerAWhile(person) {
+  person.stops = (person.stops ?? 0) + 1
+  person.nextStop = person.odometer + strideBetweenStops(person)
+  person.lingering = 3 + fraction(person.seed * 2.93 + person.stops * 0.37) * 6
+}
+
+function linger(person, dt, time) {
+  const { s, side } = person.sidewalk
+  person.lingering -= dt
+  comeToRest(person, dt)
+  const towardsBuildings = Math.atan2(-s.dz * side, -s.dx * side)
+  if (person.stops % 2) face(person, towardsBuildings, dt, 2.5)
+  person.look = lerp(person.look || 0, 0.5 * Math.sin(time * 0.7 + person.seed), 1 - Math.exp(-dt * 2))
+  Object.assign(person, positionOnPath(person))
 }
 
 function keepTogether(person) {
@@ -343,7 +459,7 @@ function skirtAround(person, car, dt) {
     person.dodge.z *= fade
     return
   }
-  const push = (1.3 - Math.abs(o)) * (Math.sign(o) || 1)
+  const push = Math.min(1.3 - Math.abs(o), dt * 1.5) * (Math.sign(o) || 1)
   person.dodge.x -= car.dz * push
   person.dodge.z += car.dx * push
 }
@@ -352,7 +468,7 @@ const noPeers = []
 
 const horizon = 150
 
-export function stroll(person, dt, { car, time, incidents = [], isBlocked = () => false, peers = noPeers }) {
+export function stroll(person, dt, { car, time, incidents = [], isBlocked = () => false, peers = noPeers, parked = noPeers }) {
   if (person.pause > 0) {
     person.pause -= dt
     if (person.pause > 0) {
@@ -407,13 +523,21 @@ export function stroll(person, dt, { car, time, incidents = [], isBlocked = () =
     comeToRest(person, dt)
     return
   }
+  if (wantsToStop(person)) lingerAWhile(person)
+  if (person.lingering > 0) {
+    linger(person, dt, time)
+    return
+  }
   if (person.group) keepTogether(person)
+  const before = { x: person.x, z: person.z }
   const outward = (person.x - car.x) * person.dx + (person.z - car.z) * person.dz
   if (person.sidewalk && outward > 0 && distance(person, car) > horizon) reverse(person)
-  advanceOnPath(person, dt, peers)
+  advanceOnPath(person, dt, peers, parked)
   if (person.mark) return
   skirtAround(person, car, dt)
   Object.assign(person, positionOnPath(person))
+  faceTheWay(person, before, dt)
+  if (person.stairs) person.ground = pavement - depthOnStairs(person)
 }
 
 function react(person, car, time) {
@@ -460,8 +584,9 @@ export function walkAcross(person, time, dt, vehicles) {
   const [car] = vehicles
   const span = m.width + 0.92
   const pace = m.type === 'light' ? Math.max(person.speed, (2 * span) / 12.4) : person.speed
-  settleSlip(person, dt)
-  if (!person.crossing && mayCross(person, time, dt, vehicles, pace)) {
+  const walking = !person.crossing && walkToSpot(person, dt)
+  if (person.crossing) settleSlip(person, dt)
+  if (!person.crossing && !walking && mayCross(person, time, dt, vehicles, pace)) {
     person.crossing = true
     person.thanked = false
     if (person.group) person.group.going = m

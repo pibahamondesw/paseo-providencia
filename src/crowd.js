@@ -2,8 +2,9 @@ import { pavement } from './terrain.js'
 import { clamp, key, lerp, randomSource, tile } from './drive.js'
 import { across, along, cycleTime, distance, pedestrianPhase, point } from './rules.js'
 import { waitToCross, walker } from './people.js'
-import { sidewalkNetwork } from './sidewalks.js'
+import { sidewalkNetwork, spotOn } from './sidewalks.js'
 import { metroSize } from './places.js'
+import { doorLook } from './doors.js'
 
 const lawn = 0.11
 const toPoint = ([x, z]) => ({ x, z })
@@ -187,14 +188,16 @@ function visitors(walkways, places, k, enlist) {
       )
     if (chance > (door.shop ? 0.75 : 0.16)) continue
     if (door.edge < 1.4 || door.edge > 14) continue
+    const threshold = point(door, door.edge - 0.98)
+    if (!(walkways.near(threshold, door.s)?.distance < 1.6)) continue
     enlist(`visit:${door.x},${door.z}`, () =>
-      walker([point(door, -0.35), point(door, door.edge - 0.98)], {
+      walker([point(door, -0.35), threshold], {
         walkways,
         seed: door.seed * 100,
         speed: 1.1 + door.seed * 0.4,
         keepRight: 0.25,
         visits: true,
-        door: { x: door.x, z: door.z, yaw: Math.atan2(door.dx, -door.dz), street: door.s },
+        door: { x: door.x, z: door.z, yaw: Math.atan2(door.dx, -door.dz), street: door.s, look: doorLook(door, places.signOf(door)) },
         hidden: true,
         pause: 0.5 + ((door.seed * 53) % 40),
         ground: pavement,
@@ -287,21 +290,43 @@ export function metroRiders(hour = 12) {
   return 2 + Math.round(Math.max(0, peak) * 5)
 }
 
-function metroPassengers(walkways, entrance, hour, enlist) {
-  const exit = point(entrance, metroSize.halfLength + 0.9)
+function metroRoute(walkways, places, entrance) {
+  const { halfLength, depth } = metroSize
+  const exit = point(entrance, halfLength + 0.9)
+  const landing = walkways.near(exit, entrance.street)
+  if (!landing) return null
+  const curb = spotOn(landing.sidewalk, landing.travelled)
+  const reach = distance(exit, curb)
+  for (let t = 0; t < reach; t += 1) {
+    const spot = { x: lerp(exit.x, curb.x, t / reach), z: lerp(exit.z, curb.z, t / reach) }
+    if (places.isInside(spot)) return null
+  }
+  return {
+    path: [point(entrance, -halfLength - 1.2), point(entrance, halfLength), exit, curb],
+    stairs: { bottom: 1.2, top: 1.2 + 2 * halfLength, depth },
+    landing,
+  }
+}
+
+function metroPassengers(walkways, places, entrance, hour, enlist) {
+  entrance.route ??= metroRoute(walkways, places, entrance) ?? { path: null }
+  const { path, stairs, landing } = entrance.route
+  if (!path) return
   for (let i = 0; i < metroRiders(hour); i++) {
     const seed = Math.abs(entrance.x * 3.1 + entrance.z + i * 17.3) % 100
     enlist(`metro:${entrance.x},${entrance.z}:${i}`, () =>
-      walker([point(entrance, -metroSize.halfLength + 0.7), exit], {
+      walker(path, {
         walkways,
         seed,
         speed: 1.15 + (seed % 0.45),
         keepRight: 0.25,
         visits: true,
-        door: { ...exit, yaw: entrance.yaw + Math.PI, street: entrance.street },
+        stairs,
+        door: { ...entrance, street: landing.sidewalk.s },
+        patience: 60 + ((seed * 7) % 90),
         hidden: true,
         pause: 1 + i * 6 + (seed % 5),
-        ground: pavement,
+        ground: pavement - stairs.depth,
       }),
     )
   }
@@ -397,7 +422,7 @@ export function crowd(network, places, stops = [], playgrounds = []) {
         }
       for (const stop of stops) if (distance(stop, car) < 260) waitingForBus(stop, enlist)
       for (const entrance of places?.metro ?? [])
-        if (distance(entrance, car) < 160) metroPassengers(walkways, entrance, hour, enlist)
+        if (distance(entrance, car) < 160) metroPassengers(walkways, places, entrance, hour, enlist)
       if (places)
         for (const area of playAreas) {
           if (distance(car, area) > farewell) continue

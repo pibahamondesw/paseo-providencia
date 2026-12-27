@@ -2,9 +2,11 @@ import { pavement } from './terrain.js'
 import { angle, clamp } from './drive.js'
 import { across, along, distance, point } from './rules.js'
 
+const atCurb = 0.72
+
 function patrolFits(e, t, network, places) {
-  const p = point(e, t, e.s.width + 1.23)
-  if (network.closest(p.x, p.z, null, true).edge < 1.1) return null
+  const p = point(e, t, e.s.width + atCurb)
+  if (network.closest(p.x, p.z, null, true).edge < atCurb - 0.1) return null
   const footprint = [-1.6, 0, 1.6].map((d) => point(e, t + d, e.s.width + 1.23))
   if (places && footprint.some((q) => places.isBlocked(q, 1.05))) return null
   return p
@@ -24,7 +26,7 @@ export function patrols(routes, network, places = null) {
     if (spots.some((a) => distance(a, p) < 320)) continue
     spots.push({
       ...p,
-      seed: 5,
+      seed: 4 + spots.length,
       yaw: Math.atan2(e.dx, -e.dz),
       dx: e.dx,
       dz: e.dz,

@@ -2,8 +2,10 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { elevation, pavement } from './terrain.js'
 import { metroSize } from './places.js'
+import { distance } from './rules.js'
+import { openPits as pits } from './surfaces.js'
 
-const steps = 9
+const steps = 16
 
 function boardAtlas(names) {
   const canvas = document.createElement('canvas')
@@ -46,23 +48,60 @@ function box(entrance, size, center, color) {
   return placed(geometry, entrance, center)
 }
 
+const tile = 0xc9c5ba,
+  steel = 0x8d979d,
+  granite = 0x8f8b84
+
+function stairwell(entrance) {
+  const { halfLength: l, halfWidth: w, depth } = metroSize
+  const run = (2 * l) / steps,
+    rise = depth / steps
+  const parts = []
+  for (let k = 0; k < steps; k++) {
+    const t = l - (k + 0.5) * run,
+      top = -(k + 1) * rise
+    const tone = new T.Color(0xa8a49b).multiplyScalar(1 - 0.45 * (k / steps))
+    parts.push(box(entrance, [2 * w, 0.4, run], [t, top - 0.2, 0], tone))
+    parts.push(box(entrance, [2 * w, 0.012, 0.05], [t - run / 2 + 0.03, top + 0.004, 0], 0xd8b23c))
+  }
+  for (const side of [-1, 1])
+    for (let k = 0; k < 6; k++) {
+      const t = l - ((k + 0.5) * 2 * l) / 6
+      const tone = new T.Color(tile).multiplyScalar(1 - 0.08 * k)
+      parts.push(box(entrance, [0.1, depth + 0.3, (2 * l) / 6], [t, -(depth + 0.3) / 2, side * (w + 0.05)], tone))
+    }
+  const tunnel = -l - 1
+  for (const side of [-1, 1]) parts.push(box(entrance, [0.1, depth, 2], [tunnel, -depth / 2 - 0.2, side * (w + 0.05)], 0x57544d))
+  parts.push(box(entrance, [2 * w, 0.1, 2], [tunnel, -depth - 0.05, 0], 0x4a4843))
+  parts.push(box(entrance, [2 * w, 0.1, 2], [tunnel, -0.5, 0], 0x6a675f))
+  parts.push(box(entrance, [2 * w, depth, 0.1], [-l - 2, -depth / 2, 0], 0x2d2b28))
+  return parts
+}
+
+function railings(entrance) {
+  const { halfLength: l, halfWidth: w, depth } = metroSize
+  const parts = [
+    box(entrance, [2 * w + 0.32, 1.65, 0.16], [-l, 0.275, 0], granite),
+    box(entrance, [2 * w + 0.4, 0.07, 0.24], [-l, 1.12, 0], 0xb3aea4),
+    box(entrance, [2 * w - 0.2, 0.32, 0.04], [-l + 0.1, -0.32, 0], 0xb3202a),
+  ]
+  for (const side of [-1, 1]) {
+    parts.push(box(entrance, [0.18, 0.42, 2 * l], [0, 0.21, side * (w + 0.09)], granite))
+    parts.push(box(entrance, [0.06, 0.06, 2 * l], [0, 1.08, side * (w + 0.09)], steel))
+    for (let k = 0; k <= 18; k++)
+      parts.push(box(entrance, [0.025, 0.66, 0.025], [-l + (k * 2 * l) / 18, 0.75, side * (w + 0.09)], steel))
+    for (let k = 0; k < steps; k++) {
+      const t = l - ((k + 0.5) * 2 * l) / steps
+      parts.push(box(entrance, [0.05, 0.05 + depth / steps, (2 * l) / steps], [t, 0.88 - ((k + 0.5) * depth) / steps, side * (w - 0.07)], 0xb9c0c4))
+    }
+  }
+  return parts
+}
+
 function enclosure(entrance) {
   const { halfLength: l, halfWidth: w } = metroSize
-  const parts = []
-  for (const side of [-1, 1]) {
-    parts.push(box(entrance, [0.16, 0.42, 2 * l], [0, 0.21, side * w], 0x8f8b84))
-    parts.push(box(entrance, [0.06, 0.06, 2 * l], [0, 1.08, side * w], 0x59636a))
-    for (let k = 0; k <= 6; k++) parts.push(box(entrance, [0.04, 0.66, 0.04], [-l + (k * 2 * l) / 6, 0.75, side * w], 0x59636a))
-  }
-  parts.push(box(entrance, [2 * w, 1.1, 0.16], [-l, 0.55, 0], 0x8f8b84))
-  for (let k = 0; k < steps; k++) {
-    const shade = new T.Color(0x9a9690).lerp(new T.Color(0x22252a), k / steps)
-    parts.push(box(entrance, [2 * w - 0.2, 0.02, (2 * l - 0.3) / steps], [l - 0.15 - ((k + 0.5) * (2 * l - 0.3)) / steps, 0.012, 0], shade))
-  }
-  for (const side of [-1, 1]) parts.push(box(entrance, [0.06, 0.06, 2 * l - 0.3], [0, 0.9, side * (w - 0.18)], 0xc4c9cc))
-  const corner = [l - 0.1, 0, w + 0.25]
-  parts.push(box(entrance, [0.09, 2.9, 0.09], [corner[0], 1.45, corner[2]], 0x3c4348))
-  return mergeGeometries(parts)
+  const pole = box(entrance, [0.09, 2.1, 0.09], [l - 0.1, 1.05, w + 0.35], 0x3c4348)
+  return mergeGeometries([...stairwell(entrance), ...railings(entrance), pole])
 }
 
 function board(entrance, row, rows) {
@@ -70,12 +109,12 @@ function board(entrance, row, rows) {
   const geometry = new T.PlaneGeometry(0.82, 0.82)
   const uv = geometry.attributes.uv
   for (let i = 0; i < uv.count; i++) uv.setY(i, (rows - row - 1 + uv.getY(i)) / rows)
-  return placed(geometry, entrance, [l - 0.1, 2.5, w + 0.25])
+  return placed(geometry, entrance, [l - 0.1, 2.5, w + 0.35])
 }
 
 export function metroEntrances(scene, places) {
   const entrances = places.metro
-  if (!entrances.length) return
+  if (!entrances.length) return () => {}
   const names = [...new Set(entrances.map((e) => e.station))]
   const structure = new T.Mesh(
     mergeGeometries(entrances.map(enclosure)),
@@ -90,13 +129,19 @@ export function metroEntrances(scene, places) {
   )
   const signs = new T.Mesh(boards, new T.MeshBasicMaterial({ map: boardAtlas(names) }))
   scene.add(structure, signs)
+  return (car) => openPits(entrances, car)
+}
+
+function openPits(entrances, car) {
+  const nearest = [...entrances].sort((a, b) => distance(a, car) - distance(b, car)).slice(0, pits.value.length)
+  nearest.forEach(({ x, z, dx, dz }, i) => pits.value[i].set(x, z, dx, dz))
 }
 
 function turnAround(geometry, entrance) {
   const position = geometry.attributes.position
   const { halfLength: l, halfWidth: w } = metroSize
-  const cx = entrance.x + entrance.dx * (l - 0.1) - entrance.dz * (w + 0.25)
-  const cz = entrance.z + entrance.dz * (l - 0.1) + entrance.dx * (w + 0.25)
+  const cx = entrance.x + entrance.dx * (l - 0.1) - entrance.dz * (w + 0.35)
+  const cz = entrance.z + entrance.dz * (l - 0.1) + entrance.dx * (w + 0.35)
   const nx = entrance.dx * 0.04,
     nz = entrance.dz * 0.04
   for (let i = 0; i < position.count; i++) {

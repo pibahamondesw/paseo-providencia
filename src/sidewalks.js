@@ -65,6 +65,13 @@ function nearestOn(path, legs, p) {
   return best
 }
 
+export function spotOn({ path, legs }, travelled) {
+  let i = 1
+  while (i < path.length - 1 && travelled > legs[i]) i++
+  const t = clamp((travelled - legs[i - 1]) / (legs[i] - legs[i - 1] || 1), 0, 1)
+  return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, z: path[i - 1].z + (path[i].z - path[i - 1].z) * t }
+}
+
 export function sidewalkNetwork(network) {
   const known = new Map()
   const isClear = (p) => (network.closest(p.x, p.z, null, true)?.edge ?? 10) > 0.3

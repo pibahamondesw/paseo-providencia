@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { wetCoat } from './wetcoat.js'
 
 const doorwayTest = `
   float start = max(-0.6, -0.73 + 0.79 * (carPoint.y - 1.0));
@@ -13,6 +14,7 @@ function cutMaterial(material, openings, leafSide) {
   cut.color = material.color
   cut.emissive = material.emissive
   cut.onBeforeCompile = (shader) => {
+    wetCoat(shader)
     shader.uniforms.openings = openings
     shader.uniforms.leafSide = { value: leafSide }
     shader.vertexShader = shader.vertexShader.replace(

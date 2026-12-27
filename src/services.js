@@ -62,7 +62,7 @@ export const services = {
     vehicle: 'Dodge Charger de Carabineros',
     model: 'charger',
     livery: 'police',
-    paint: 0xf8f8f2,
+    paint: 0x1d5a35,
     outfit: 'police',
     siren: 'yelp',
     body: { mass: 1850, length: 2.52, width: 0.95 },

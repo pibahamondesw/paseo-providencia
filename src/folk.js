@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { atmosphere } from './atmosphere.js'
 import { bodyGeometry, boneCount, headwear, headwearGeometry, regions, skirtGeometry } from './anatomy.js'
 
 const capacity = 420
@@ -71,13 +72,25 @@ const fragmentHead = `
     float w = max(fwidth(value), .0004);
     return smoothstep(edge + w, edge - w, value);
   }
+  float speck(vec3 p){
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    #define CORNER(x, y, z) fract(sin(dot(i + vec3(x, y, z), vec3(127.1, 311.7, 74.7)) + owner) * 43758.5453)
+    return mix(
+      mix(mix(CORNER(0., 0., 0.), CORNER(1., 0., 0.), f.x), mix(CORNER(0., 1., 0.), CORNER(1., 1., 0.), f.x), f.y),
+      mix(mix(CORNER(0., 0., 1.), CORNER(1., 0., 1.), f.x), mix(CORNER(0., 1., 1.), CORNER(1., 1., 1.), f.x), f.y), f.z);
+  }
   vec3 paintFace(vec3 skin, vec3 p){
+    skin *= .93 + .14 * speck(p * 95.) * speck(p * 31. + 7.) + .05 * speck(p * 240.);
     if(p.z > .0) return skin;
     vec4 hair = look(5, owner), extra = look(8, owner);
     float female = extra.y, x = abs(p.x);
     vec3 color = mix(skin, skin * vec3(1.08, .82, .78), .4 * exp(-pow((x - .045) / .02, 2.) - pow((p.y - .066) / .018, 2.)));
     color *= 1. - .16 * exp(-pow((x - .033) / .021, 2.) - pow((p.y - .112) / .012, 2.));
     color *= 1. - .3 * within(1., length(vec2((x - .0075) / .0045, (p.y - .0475) / .003)));
+    color *= 1. - .2 * exp(-pow(p.x / .016, 2.) - pow((p.y - .041) / .005, 2.));
+    color *= 1. - .16 * exp(-pow(p.x / .02, 2.) - pow((p.y - .017) / .004, 2.));
+    color *= 1. - .1 * exp(-pow((x - .024 - (.06 - p.y) * .35) / .003, 2.)) * smoothstep(.028, .036, p.y) * smoothstep(.064, .052, p.y);
     float beard = hair.w * smoothstep(.052, .03, p.y - .55 * max(0., x - .03)) * (1. - .8 * exp(-pow(p.x / .017, 2.) - pow((p.y - .016) / .004, 2.)));
     beard = max(beard, hair.w * within(.0055, abs(p.y - .0445 + x * x * 7.)) * within(.028, x));
     color = mix(color, hair.rgb, .86 * beard);
@@ -85,10 +98,10 @@ const fragmentHead = `
     float smile = p.y - .031 - x * x * 5.;
     color = mix(color, lip, within(1., length(vec2(p.x / .0235, smile / (.0072 - .0015 * (1. - female))))) * .9);
     color = mix(color, lip * .4, within(.0011, abs(smile)) * within(.0215, x));
-    float lid = .0074 * (1. - look(7, owner).w);
+    float lid = .0061 * (1. - look(7, owner).w);
     vec2 eye = vec2(x - .0335, p.y - .104 - (x - .0335) * .06);
     float opening = length(vec2(eye.x / .0158, eye.y / max(lid, .0008)));
-    vec3 ball = mix(vec3(.7, .67, .64), vec3(.1, .05, .03), within(.0078, length(eye)));
+    vec3 ball = mix(vec3(.52, .48, .45), vec3(.07, .035, .022), within(.0078, length(eye)));
     ball = mix(ball, vec3(.01), within(.0034, length(eye)));
     ball += .45 * within(.0014, length(vec2(p.x - sign(p.x) * .0335 + .002, eye.y - .0026)));
     color = mix(color, ball, within(1., opening));
@@ -101,17 +114,30 @@ const fragmentHead = `
     color = mix(color, hair.rgb * .55, brow * .85);
     return mix(color, vec3(.012, .013, .016), shades);
   }
-  float speck(vec3 p){
-    vec3 i = floor(p), f = fract(p);
-    f = f * f * (3. - 2. * f);
-    #define CORNER(x, y, z) fract(sin(dot(i + vec3(x, y, z), vec3(127.1, 311.7, 74.7)) + owner) * 43758.5453)
-    return mix(
-      mix(mix(CORNER(0., 0., 0.), CORNER(1., 0., 0.), f.x), mix(CORNER(0., 1., 0.), CORNER(1., 1., 0.), f.x), f.y),
-      mix(mix(CORNER(0., 0., 1.), CORNER(1., 0., 1.), f.x), mix(CORNER(0., 1., 1.), CORNER(1., 1., 1.), f.x), f.y), f.z);
-  }
   float creases(vec3 p, float strength){
     float soft = speck(p * vec3(9., 15., 9.)) - .5, fine = speck(p * vec3(21., 44., 21.)) - .5;
     return 1. + strength * (soft * .3 + fine * .16);
+  }
+  float foldHeight(vec3 p){
+    int region = int(painted.x + .5);
+    float t = painted.y, amount = 0.;
+    if(region == IS_TORSO) amount = .45 + 1.1 * exp(-pow((p.y - 1.04) / .07, 2.)) + .5 * exp(-pow((abs(p.x) - .13) / .05, 2.)) * smoothstep(1.2, 1.36, p.y);
+    if(region == IS_TORSO) amount *= smoothstep(1.46, 1.4, p.y);
+    if(region == IS_ARM) amount = (.5 + 1.3 * exp(-pow((t - .53) / .12, 2.)) + .6 * smoothstep(.8, .95, t)) * smoothstep(0., .09, look(0, owner).w - t - .01);
+    if(region == IS_LEG) amount = (.35 + 1.2 * exp(-pow((t - .5) / .1, 2.)) + 1.1 * smoothstep(.8, .97, t) + .8 * smoothstep(.14, .02, t)) * smoothstep(0., .07, look(1, owner).w - t - .01);
+    if(region == IS_LAYER || region == IS_SKIRT) amount = .8;
+    if(region == IS_HAIR) return .0011 * sin(t * 34. + 5. * speck(p * vec3(26., 9., 26.)));
+    if(int(look(11, owner).x + .5) == 2 && region == IS_LEG) amount *= .25;
+    vec3 q = p + .03 * vec3(0., speck(p * 11.), 0.);
+    float wide = speck(q * vec3(8., 19., 8.)) , tight = speck(q * vec3(19., 47., 19.) + 3.);
+    return amount * (.0075 * wide * wide + .0018 * tight);
+  }
+  vec3 creased(vec3 n, vec3 at, float h, float detail){
+    vec3 sx = dFdx(at), sy = dFdy(at);
+    vec3 a = cross(sy, n), b = cross(n, sx);
+    float area = dot(sx, a);
+    vec3 slope = sign(area) * (dFdx(h) * a + dFdy(h) * b) * detail;
+    return normalize(abs(area) * n - slope);
   }
   vec3 patterned(vec3 base, vec3 p, float arm){
     vec4 trimming = look(10, owner);
@@ -254,6 +280,8 @@ function skinnedMaterials(texture) {
   const surface = new T.MeshLambertMaterial()
   surface.onBeforeCompile = (shader) => {
     bind(shader)
+    const { sunward, sunlight, horizon } = atmosphere
+    Object.assign(shader.uniforms, { sunward, sunlight, horizon })
     shader.vertexShader =
       vertexHead +
       shader.vertexShader
@@ -266,10 +294,31 @@ function skinnedMaterials(texture) {
           `vec3 transformed = (posed * vec4(dressed(), 1.)).xyz;${vertexBody}`,
         )
     shader.fragmentShader =
+      'uniform vec3 sunward;uniform vec3 sunlight;uniform vec3 horizon;\n' +
       fragmentHead +
       shader.fragmentShader
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${fadeOut}`)
-        .replace('#include <color_fragment>', 'diffuseColor.rgb = outfit();')
+        .replace('#include <color_fragment>', 'diffuseColor.rgb = outfit() * .94 + .009;')
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          float nearby = smoothstep(.02, .006, fwidth(resting.y) + fwidth(resting.x));
+          normal = creased(normal, -vViewPosition, foldHeight(resting), nearby);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `int stuff = int(painted.x + .5);
+          bool bare = stuff == IS_SKIN || stuff == IS_FACE || stuff == IS_HAND || (stuff == IS_ARM && painted.y > look(0, owner).w) || (stuff == IS_LEG && painted.y > look(1, owner).w);
+          vec3 eyeward = normalize(vViewPosition);
+          vec3 sunSide = normalize((viewMatrix * vec4(sunward, 0.)).xyz);
+          float facing = dot(normal, sunSide), rim = pow(1. - saturate(dot(normal, eyeward)), 3.);
+          float gleam = pow(saturate(dot(normal, normalize(eyeward + sunSide))), bare ? 22. : 40.) * saturate(facing * 3.);
+          float lit = saturate(dot(reflectedLight.directDiffuse, vec3(1.)) / max(.02, dot(diffuseColor.rgb, vec3(1.))));
+          if(bare) outgoingLight += diffuseColor.rgb * vec3(.2, .06, .035) * exp(-facing * facing * 11.) * sunlight;
+          outgoingLight += horizon * rim * (bare ? .07 : .05 + .35 * dot(diffuseColor.rgb, vec3(.333)));
+          outgoingLight += sunlight * gleam * lit * (bare ? .085 : stuff == IS_HAIR ? .12 : stuff == IS_SHOE ? .14 : .015);
+          #include <opaque_fragment>`,
+        )
   }
   const shadow = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
   shadow.onBeforeCompile = (shader) => {
