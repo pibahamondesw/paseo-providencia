@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { elevation, slope } from './terrain.js'
-import { bodywork, carParts, lampBits, fireEngine, geometryOf } from './fleet.js'
+import { bodywork, carParts, lampBits, fireEngine, geometryOf, solidsFirst } from './fleet.js'
 import { markingMaterial, patrolMarkings } from './carabineros.js'
+import { beaconModules, dimmed } from './beacons.js'
 import { services } from './services.js'
 import { blinking, clamp } from './drive.js'
 
@@ -37,8 +38,9 @@ const signs = {
     { text: 'AMBULANCIA', color: '#c8202a', at: [0, 1.35, 3.04], size: [1.35, 0.25], yaw: 0 },
   ],
   fire: () => [
-    { text: 'BOMBEROS', color: '#ffffff', at: [1, 1.29, 1], size: [2.3, 0.2], sides: true },
-    { text: 'BOMBEROS', color: '#c92a22', at: [0, 1.8, 4.15], size: [1.5, 0.28], yaw: 0 },
+    { text: 'BOMBEROS PROVIDENCIA', color: '#ffffff', at: [1, 1.27, 1.1], size: [3.4, 0.17], sides: true },
+    { text: 'BOMBEROS', color: '#c92a22', at: [0, 2.81, 4.1], size: [1.5, 0.16], yaw: 0 },
+    { text: 'BOMBA 14', color: '#ffffff', at: [1, 1.2, -3.2], size: [0.8, 0.2], sides: true },
   ],
 }
 
@@ -57,10 +59,12 @@ function buildVehicle(kind) {
       motion = new T.InstancedBufferAttribute(new Float32Array([0, 0, 1, 0]), 4)
     geometry.setAttribute('dents', dents)
     geometry.setAttribute('motion', motion)
+    geometry.setAttribute('polish', new T.InstancedBufferAttribute(new Float32Array([0.5]), 1))
     const mesh = new T.InstancedMesh(geometry, material, 1)
     mesh.setMatrixAt(0, new T.Matrix4())
     mesh.setColorAt(0, new T.Color(service.paint ?? 0xc3211c))
     mesh.frustumCulled = false
+    mesh.renderOrder = material === solid ? solidsFirst : 0
     mesh.castShadow = material === solid
     mesh.receiveShadow = true
     parent.add(mesh)
@@ -130,20 +134,20 @@ function buildVehicle(kind) {
     shell.add(mesh)
     return mesh
   }
+  const barWidth = kind === 'fire' ? 1.7 : 1.12
   const beacons =
     service.siren &&
-    [-1, 1].map((side) => ({
-      side,
-      mesh: bulb(
+    beaconModules(0, kind, barWidth).map(({ x, wide }) =>
+      bulb(
         0xffffff,
-        kind === 'fire' ? 0.8 : 0.5,
-        0.15,
-        0.28,
-        side * (kind === 'fire' ? 0.5 : 0.29),
-        spec.height + (kind === 'fire' ? 0.02 : 0.1),
+        wide,
+        kind === 'fire' ? 0.15 : 0.1,
+        0.26,
+        x,
+        spec.height + (kind === 'fire' ? 0.02 : 0.095),
         kind === 'fire' ? -3 : frame.front + spec.length * spec.crest + 0.34,
       ),
-    }))
+    )
   const lamps =
     kind === 'fire'
       ? [-1, 1].map((side) => ({
@@ -193,23 +197,10 @@ function buildVehicle(kind) {
       const open = name === rearRow ? passengerDoor : name === 'left front' ? driverOpen : 0
       pivot.rotation.y = (name.startsWith('right') ? 1 : -1) * 1.1 * clamp(open, 0, 1)
     }
-    if (beacons)
-      for (const { side, mesh } of beacons) {
-        const lit = car.siren && (time * 3.2) % 1 < 0.5 === side > 0
-        mesh.material.color.setHex(
-          lit
-            ? side > 0
-              ? 0xff2d2a
-              : kind === 'fire'
-                ? 0xff2d2a
-                : 0x2f7dff
-            : side > 0
-              ? 0x6b1518
-              : kind === 'fire'
-                ? 0x6b1518
-                : 0x163a78,
-        )
-      }
+    if (beacons) {
+      const modules = beaconModules(time, kind, barWidth)
+      beacons.forEach((bulb, i) => bulb.material.color.setHex(car.siren ? modules[i].color : dimmed(modules[i].hue, 0.3)))
+    }
     for (const { side, brake, head, turns } of lamps) {
       brake.material.color.setHex(car.brake ? 0xff230b : dark > 0.4 ? 0xa01a1c : 0x6d1018)
       head.material.color.setHex(dark > 0.4 ? 0xfff4d2 : 0xd9d6ca)

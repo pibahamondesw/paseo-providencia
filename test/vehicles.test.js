@@ -4,6 +4,7 @@ import { carParts, models, modelOf, paintOf } from '../src/fleet.js'
 import { patrolGreen, patrolLivery, patrolMarkings } from '../src/carabineros.js'
 import { motorcycles, rideOf, rides } from '../src/motorcycles.js'
 import { groundBays } from '../src/frontage.js'
+import { modelFor, traffic } from '../src/car-models.js'
 
 test('traffic mixes several real motorcycles and couriers ride small ones', () => {
   const seen = (delivery) => new Set(Array.from({ length: 200 }, (_, i) => rideOf({ seed: i * 0.5, delivery })))
@@ -66,4 +67,19 @@ test('door, garage and windows never share a stretch of wall', () => {
       assert.equal(bays[door], 'door')
       assert.ok(bays.filter((kind) => kind === 'garage').length <= 1)
     }
+})
+
+test('El tránsito mezcla decenas de modelos según su presencia en las calles y ninguno repite rostro y silueta', () => {
+  const seen = new Map()
+  const sample = 6000
+  for (let i = 0; i < sample; i++) {
+    const id = modelFor(i * 0.73)
+    seen.set(id, (seen.get(id) ?? 0) + 1)
+  }
+  assert.equal(seen.size, traffic.length)
+  assert.ok(seen.size >= 70)
+  assert.ok(Math.max(...seen.values()) / sample < 0.06)
+  assert.ok(seen.get('hilux') > seen.get('ex30'))
+  const design = ({ length, height, grille, lamps, tails }) => JSON.stringify([length, height, grille, lamps, tails])
+  assert.equal(new Set(traffic.map((id) => design(models[id]))).size, traffic.length)
 })

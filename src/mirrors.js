@@ -1,11 +1,10 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
-const refresh = 1000 / 48
 const layout = {
-  center: { size: [0.33, 0.088], radius: 0.018, eye: [0, 1.34, 0.8], fov: 31, down: 0.16, out: 0, pixels: [900, 240] },
-  left: { size: [0.235, 0.165], radius: 0.036, eye: [-1, 1.14, -0.66], fov: 38, down: 0.19, out: -0.13, pixels: [512, 360] },
-  right: { size: [0.235, 0.165], radius: 0.036, eye: [1, 1.14, -0.66], fov: 38, down: 0.19, out: 0.13, pixels: [512, 360] },
+  center: { size: [0.33, 0.088], radius: 0.018, eye: [0, 1.34, 0.8], fov: 31, down: 0.16, out: 0, pixels: [640, 170] },
+  left: { size: [0.235, 0.165], radius: 0.036, eye: [-1, 1.14, -0.66], fov: 38, down: 0.19, out: -0.13, pixels: [340, 240] },
+  right: { size: [0.235, 0.165], radius: 0.036, eye: [1, 1.14, -0.66], fov: 38, down: 0.19, out: 0.13, pixels: [340, 240] },
 }
 
 function roundedPane([w, h], r) {
@@ -42,10 +41,9 @@ export function mirrors(scene, vehicle) {
     )
     const camera = new T.PerspectiveCamera(fov, w / h, 0.06, 3800)
     const aim = new T.Quaternion().setFromEuler(new T.Euler(-down, Math.PI + out, 0, 'YXZ'))
-    return { target, camera, aim, eye: new T.Vector3(...eye) }
+    return { name, target, camera, aim, holder, reach: w, eye: new T.Vector3(...eye) }
   })
-  let last = -Infinity,
-    turn = 0
+  let turn = 0
   function capture(renderer, { target, camera, aim, eye }, car) {
     const { group, shell, cabin } = vehicle
     const ownBody = !car.service
@@ -68,14 +66,31 @@ export function mirrors(scene, vehicle) {
     cabin.visible = shown.cabin
     group.visible = shown.group
   }
-  return (renderer, car, active, now) => {
+  const frustum = new T.Frustum(),
+    lens = new T.Matrix4(),
+    outline = new T.Sphere()
+  function inSight(eye) {
+    eye.updateMatrixWorld()
+    frustum.setFromProjectionMatrix(lens.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse))
+    return views.filter(({ holder, reach }) => {
+      holder.getWorldPosition(outline.center)
+      outline.radius = reach / 2
+      return frustum.intersectsSphere(outline)
+    })
+  }
+  return (renderer, car, active, eye, sketched) => {
     if (!active) {
-      last = -Infinity
+      turn = 0
       return
     }
-    if (last === -Infinity) for (const view of views) capture(renderer, view, car)
-    else if (now - last >= refresh) capture(renderer, views[turn++ % views.length], car)
-    else return
-    last = now
+    const due = turn ? dueMirrors(inSight(eye), turn) : views
+    sketched(() => due.forEach((view) => capture(renderer, view, car)))
+    turn++
   }
+}
+
+export function dueMirrors(visible, turn) {
+  const sides = visible.filter(({ name }) => name !== 'center')
+  const center = visible.filter(({ name }) => name === 'center')
+  return sides.length ? [...center, sides[turn % sides.length]] : center
 }

@@ -1,8 +1,14 @@
+import { isTaxi } from './transit.js'
 import * as T from 'three'
 import { lerp } from './drive.js'
 import { wetCoat } from './wetcoat.js'
+import { wetness } from './atmosphere.js'
 import { coachwork } from './coachwork.js'
-import { markingMaterial, patrolGreen, patrolLivery, patrolMarkings } from './carabineros.js'
+import { markingMaterial, patrolGreen, patrolLivery, patrolMarkings, unitOf } from './carabineros.js'
+import { busBody, busFinishes, busKindOf, busLogos, busSigns, routeOf } from './bus.js'
+import { fireEngineBody } from './fire-engine.js'
+import { modelFor, models, traffic } from './car-models.js'
+import { badgeMaterial, badges, brandOf, registerModels } from './badges.js'
 
 const ink = 0x15181d,
   trim = 0x23262c,
@@ -13,49 +19,18 @@ const ink = 0x15181d,
   ember = 0x9c1420,
   plate = 0xf4f2e8
 
-const hatch = { cowl: 0.225, crest: 0.455, fall: 0.845, tail: 0.972, deck: 1 }
-const sedan = { cowl: 0.24, crest: 0.445, fall: 0.665, tail: 0.89, deck: 0.96 }
-const suv = { cowl: 0.225, crest: 0.415, fall: 0.865, tail: 0.972, deck: 1 }
-const silver = 0xaeb5bc
+registerModels(Object.values(models).map(({ name }) => name))
 
-export const models = {
-  baleno: { name: 'Suzuki Baleno', length: 3.99, width: 1.745, height: 1.5, base: 2.52, ...hatch, belt: 0.99, nose: 0.8, wheel: 0.33, grille: 'wide', lightBar: false, tailBar: true },
-  swift: { name: 'Suzuki Swift', length: 3.86, width: 1.735, height: 1.5, base: 2.45, ...hatch, belt: 1.0, nose: 0.82, wheel: 0.33, grille: 'hexagon', blackRoof: true, tails: [0.6, 0.6, 0.79], quarter: 0.16 },
-  morning: { name: 'Kia Morning', length: 3.6, width: 1.595, height: 1.485, base: 2.4, ...hatch, cowl: 0.2, crest: 0.42, belt: 0.98, nose: 0.82, wheel: 0.31, grille: 'slim', rims: 'turbine', quarter: 0.1 },
-  p208: { name: 'Peugeot 208', length: 4.06, width: 1.745, height: 1.43, base: 2.54, ...hatch, cowl: 0.245, crest: 0.48, belt: 0.97, nose: 0.79, wheel: 0.34, grille: 'hexagon', blackRoof: true, tailBar: true, rims: 'dark', rise: 0.08 },
-  yaris: { name: 'Toyota Yaris', length: 4.43, width: 1.73, height: 1.475, base: 2.55, ...sedan, belt: 0.97, nose: 0.78, wheel: 0.325, grille: 'low' },
-  accent: { name: 'Hyundai Accent', length: 4.44, width: 1.76, height: 1.47, base: 2.6, ...sedan, fall: 0.69, belt: 0.98, nose: 0.78, wheel: 0.335, grille: 'hexagon', tailBar: true },
-  soluto: { name: 'Kia Soluto', length: 4.3, width: 1.7, height: 1.46, base: 2.57, ...sedan, belt: 0.97, nose: 0.79, wheel: 0.325, grille: 'slim' },
-  tucson: { name: 'Hyundai Tucson', length: 4.63, width: 1.865, height: 1.67, base: 2.755, ...suv, belt: 1.14, nose: 1.0, clear: 0.19, cladding: true, wheel: 0.39, grille: 'hexagon', rails: silver, tailBar: true, eyes: [0.42, 0.6, 0.72], rise: 0.07 },
-  seltos: { name: 'Kia Seltos', length: 4.39, width: 1.8, height: 1.64, base: 2.61, ...suv, belt: 1.11, nose: 0.98, clear: 0.19, cladding: true, wheel: 0.375, grille: 'wide', rails: silver, lightBar: true, tailBar: true, blackRoof: true },
-  tiggo: { name: 'Chery Tiggo 7', length: 4.5, width: 1.84, height: 1.7, base: 2.67, ...suv, belt: 1.14, nose: 1.0, clear: 0.19, cladding: true, wheel: 0.385, grille: 'hexagon', rails: silver, tailBar: true, rims: 'dark' },
-  jolion: { name: 'Haval Jolion', length: 4.47, width: 1.84, height: 1.62, base: 2.7, ...suv, belt: 1.1, nose: 0.97, clear: 0.18, cladding: true, wheel: 0.375, grille: 'hexagon', rails: silver, lightBar: false, tailBar: true },
-  corolla: { name: 'Toyota Corolla Cross', length: 4.46, width: 1.825, height: 1.62, base: 2.64, ...suv, belt: 1.11, nose: 0.98, clear: 0.18, cladding: true, wheel: 0.38, grille: 'low', rails: ink },
-  rav4: { name: 'Toyota RAV4', length: 4.6, width: 1.855, height: 1.685, base: 2.69, ...suv, belt: 1.14, nose: 1.03, clear: 0.2, cladding: true, wheel: 0.39, grille: 'hexagon', rails: ink, rims: 'dark' },
-  zs: { name: 'MG ZS', length: 4.32, width: 1.81, height: 1.63, base: 2.585, ...suv, belt: 1.09, nose: 0.94, clear: 0.17, cladding: true, wheel: 0.365, grille: 'hexagon', rails: silver },
-  l200: { name: 'Mitsubishi L200', length: 5.3, width: 1.865, height: 1.79, base: 3.13, cowl: 0.25, crest: 0.37, fall: 0.585, tail: 0.63, deck: 1, belt: 1.13, nose: 1.02, clear: 0.25, cladding: true, wheel: 0.4, pickup: true, grille: 'split', rims: 'dark' },
-  partner: { name: 'Peugeot Partner', length: 4.4, width: 1.85, height: 1.82, base: 2.79, ...suv, cowl: 0.225, crest: 0.37, fall: 0.965, tail: 0.985, belt: 1.08, nose: 0.92, wheel: 0.34, blind: true, grille: 'low', rims: 'steel' },
-  dolphin: { name: 'BYD Dolphin', length: 4.29, width: 1.77, height: 1.57, base: 2.7, ...hatch, cowl: 0.18, crest: 0.4, belt: 1.03, nose: 0.87, wheel: 0.35, grille: 'closed', lightBar: true, tailBar: true, blackRoof: true, rims: 'turbine', droop: 0.06 },
-  modely: { name: 'Tesla Model Y', length: 4.75, width: 1.92, height: 1.62, base: 2.89, cowl: 0.185, crest: 0.42, fall: 0.77, tail: 0.955, deck: 1, belt: 1.07, nose: 0.88, clear: 0.17, wheel: 0.39, grille: 'closed', blackRoof: true, tailBar: true, rims: 'turbine', eyes: [0.56, 0.66, 0.75], droop: 0.13 },
-  v16: { name: 'Nissan V16', length: 4.33, width: 1.65, height: 1.375, base: 2.43, ...sedan, cowl: 0.28, crest: 0.42, fall: 0.71, tail: 0.85, belt: 0.88, nose: 0.76, square: true, grille: 'slim', wheel: 0.3, rims: 'steel' },
-  sedan: { name: 'Toyota Corolla', length: 4.63, width: 1.78, height: 1.435, base: 2.7, ...sedan, belt: 0.97, nose: 0.78, wheel: 0.335, grille: 'low', tailBar: true },
-  charger: { name: 'Dodge Charger', length: 5.04, width: 1.905, height: 1.48, base: 3.05, ...sedan, cowl: 0.3, crest: 0.46, fall: 0.7, tail: 0.88, belt: 0.97, nose: 0.84, wheel: 0.37, grille: 'wide', tailBar: true, rims: 'dark' },
-  sprinter: { name: 'Mercedes-Benz Sprinter', length: 5.93, width: 2.02, height: 2.62, base: 3.665, cowl: 0.125, crest: 0.25, fall: 0.985, tail: 0.995, deck: 1, belt: 1.22, nose: 1.02, clear: 0.2, wheel: 0.36, blind: true, upright: true, grille: 'wide', rims: 'steel' },
-}
-
-const common = [
-  'baleno', 'tucson', 'swift', 'morning', 'yaris', 'corolla', 'accent', 'rav4', 'tiggo', 'p208', 'l200', 'jolion', 'seltos', 'soluto', 'zs', 'partner', 'dolphin',
-  'modely',
-]
-const patrolCars = ['charger', 'sedan']
+export const patrolCars = ['charger', 'xtrail', 'sedan', 'durango']
 const taxis = ['soluto', 'yaris', 'accent']
 export const modelOf = (a) => {
+  if (a.bus) return busKindOf(a)
   if (a.police) return a.model ?? patrolCars[Math.floor(a.seed) % patrolCars.length]
   if (a.model) return a.model
   const seed = Math.floor(a.seed)
-  return seed % 6 === 0 ? taxis[seed % 3] : common[(seed * 7 + 3) % common.length]
+  return seed % 6 === 0 ? taxis[Math.floor(seed / 6) % taxis.length] : modelFor(seed)
 }
-export const isTaxi = (a) => !a.police && !a.model && Math.floor(a.seed) % 6 === 0
+export { isTaxi, models }
 
 const paints = [
   0xf4f5f3, 0x8f979e, 0x24272c, 0xe9ebea, 0x9d1f26, 0x1d3f72, 0x5b636b, 0xc3c8cc, 0xf4f5f3, 0x14161a, 0x3b5e80, 0x737a80,
@@ -261,6 +236,7 @@ const liveries = {
 }
 
 export function carParts(model, livery) {
+  if (livery === 'bus') return busBody(sheet(), model)
   const spec = models[model]
   const frame = shells(spec)
   const s = sheet()
@@ -337,6 +313,7 @@ export function skyline() {
 export const lampBits = ({ head, tail, brake, right, left, running }) =>
   Number(!!head) + 2 * Number(!!tail) + 4 * Number(!!brake) + 8 * Number(!!right) + 16 * Number(!!left) + 32 * Number(!!running)
 export const reflectionLevel = { value: 1 }
+export const solidsFirst = -0.5
 
 export function bodywork(transparent = false) {
   const material = new T.MeshPhongMaterial({
@@ -347,16 +324,19 @@ export function bodywork(transparent = false) {
     specular: 0x3a3a3a,
     shininess: 60,
     side: T.DoubleSide,
+    transparent: true,
+    forceSinglePass: true,
   })
-  if (transparent) Object.assign(material, { transparent: true, opacity: 0.42, depthWrite: false })
+  if (transparent) Object.assign(material, { opacity: 0.42, depthWrite: false })
   material.onBeforeCompile = (shader) => {
-    wetCoat(shader)
+    wetCoat(shader, wetness)
     shader.uniforms.reflectionLevel = reflectionLevel
     shader.vertexShader =
       `attribute vec2 finish;
       attribute vec3 wheel;
       attribute vec4 dents;
       attribute vec4 motion;
+      attribute float polish;
       varying float shine;
       varying float coverage;
       varying vec3 lampLight;
@@ -366,7 +346,9 @@ export function bodywork(transparent = false) {
         .replace(
           '#include <color_vertex>',
           `#include <color_vertex>
-        vColor.rgb=abs(finish.x-1.)<.5?color.rgb*instanceColor.rgb:color.rgb;
+        bool painted=abs(finish.x-1.)<.5;
+        vColor.rgb=painted?color.rgb*instanceColor.rgb:color.rgb;
+        vColor.rgb=mix(vColor.rgb,vec3(.3,.265,.22),(1.-polish)*(painted?.3:.18)*smoothstep(1.05,.15,position.y));
         lampLight=vec3(0.);
         if(finish.x>1.5){
           float kind=finish.x;
@@ -380,7 +362,7 @@ export function bodywork(transparent = false) {
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-        shine=finish.y;
+        shine=finish.y*(painted?polish*1.15:mix(.35,.9,polish));
         coverage=motion.z;
         if(wheel.z>.5){
           vec2 hub=transformed.yz-wheel.xy;
@@ -403,23 +385,34 @@ export function bodywork(transparent = false) {
     shader.fragmentShader =
       'varying float shine;varying float coverage;varying vec3 lampLight;uniform float reflectionLevel;\n' +
       shader.fragmentShader
-        .replace(
-          '#include <clipping_planes_fragment>',
-          `#include <clipping_planes_fragment>
-        if(coverage<1.0 && fract(52.982*fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))))>=coverage) discard;`,
-        )
+        .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a*=coverage;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=lampLight;')
         .replace('#include <specularmap_fragment>', 'float specularStrength=shine*reflectionLevel;')
   }
   return material
 }
 
-const variants = [...common, ...patrolCars, 'sprinter'].map((model) => [
-  model,
-  patrolCars.includes(model) ? 'police' : model === 'sprinter' ? 'ambulance' : undefined,
-])
+const spotless = 0.14
+export const polishOf = ({ seed = 0, police }) => {
+  if (police) return 0.45
+  const care = (Math.abs(seed) * 5.317) % 1
+  return care > 1 - spotless ? 0.75 + (care - 1 + spotless) * 1.7 : 0.08 + care * 0.3
+}
+
+const variants = [...traffic.map((model) => [model]), ...patrolCars.map((model) => [model, 'police']), ['sprinter', 'ambulance']]
 for (const model of taxis) variants.push([model, 'taxi'])
+for (const kind of ['yutong', 'byd', 'doble']) variants.push([kind, 'bus'])
+const liveryOf = (a) => (a.bus ? 'bus' : a.police ? 'police' : isTaxi(a) ? 'taxi' : undefined)
 const variantKey = (model, livery) => model + (livery ? ' ' + livery : '')
+
+const painted = typeof document !== 'undefined'
+function decorate(model, livery, spec, frame) {
+  if (!painted) return []
+  if (livery === 'bus') return [[busLogos(model), busFinishes().logos], [busSigns(model), busFinishes().signs]]
+  if (livery === 'police') return [[patrolMarkings(spec, frame), markingMaterial()]]
+  return brandOf(spec.name) ? [[badges(spec, frame), badgeMaterial()]] : []
+}
+const decalUnit = (a) => (a.bus ? routeOf(a) : a.police ? unitOf({ model: modelOf(a), seed: a.seed }) : 0)
 
 export function fleet(scene, capacity = 36) {
   const material = bodywork()
@@ -438,36 +431,51 @@ export function fleet(scene, capacity = 36) {
     )
     geometry.setAttribute('dents', dents)
     geometry.setAttribute('motion', motion)
+    const polish = new T.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(T.DynamicDrawUsage)
+    geometry.setAttribute('polish', polish)
     const mesh = new T.InstancedMesh(geometry, material, capacity)
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     mesh.setColorAt(0, tint.setHex(0xffffff))
     mesh.instanceColor.setUsage(T.DynamicDrawUsage)
     mesh.castShadow = mesh.receiveShadow = true
     mesh.frustumCulled = false
+    mesh.renderOrder = solidsFirst
     mesh.count = 0
     scene.add(mesh)
-    const markings = livery === 'police' ? new T.InstancedMesh(patrolMarkings(spec, frame), markingMaterial(), capacity) : null
-    if (markings) {
-      markings.frustumCulled = false
-      markings.receiveShadow = true
-      scene.add(markings)
+    const overlay = (geometry, material) => {
+      const units = new T.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(T.DynamicDrawUsage)
+      geometry.setAttribute('unit', units)
+      const decals = new T.InstancedMesh(geometry, material, capacity)
+      decals.frustumCulled = false
+      decals.receiveShadow = true
+      decals.count = 0
+      scene.add(decals)
+      return { mesh: decals, units }
     }
-    const line = { mesh, markings, dents, motion, spec, frame }
+    const line = { mesh, decals: decorate(model, livery, spec, frame).map((pair) => overlay(...pair)), dents, motion, polish, spec, frame }
     lines.set(key, line)
     return line
   }
   return {
     begin() {
-      for (const { mesh } of lines.values()) mesh.count = 0
+      for (const { mesh, decals } of lines.values()) {
+        mesh.count = 0
+        for (const { mesh } of decals) mesh.count = 0
+      }
     },
     park(a, matrix, visibility, lights = 0) {
-      const line = lineFor(variantKey(modelOf(a), a.police ? 'police' : isTaxi(a) ? 'taxi' : undefined))
+      const line = lineFor(variantKey(modelOf(a), liveryOf(a)))
       const { mesh } = line
       if (mesh.count < capacity) {
         const i = mesh.count++
         const [front, rear, right, left] = a.dents ?? [0, 0, 0, 0]
         mesh.setMatrixAt(i, matrix)
-        line.markings?.setMatrixAt(i, matrix)
+        line.polish.setX(i, polishOf(a))
+        if (visibility === 1)
+          for (const { mesh: decals, units } of line.decals) {
+            units.setX(decals.count, decalUnit(a))
+            decals.setMatrixAt(decals.count++, matrix)
+          }
         mesh.setColorAt(i, tint.setHex(paintOf(a)))
         line.dents.setXYZW(i, front, rear, right, left)
         line.motion.setXYZW(
@@ -481,12 +489,11 @@ export function fleet(scene, capacity = 36) {
       return line
     },
     finish() {
-      for (const { mesh, markings, dents, motion } of lines.values()) {
+      for (const { mesh, decals, dents, motion, polish } of lines.values()) {
         mesh.visible = mesh.count > 0
-        if (markings) {
-          markings.visible = mesh.visible
-          markings.count = mesh.count
-          markings.instanceMatrix.needsUpdate = true
+        for (const { mesh: decal, units } of decals) {
+          decal.visible = decal.count > 0
+          decal.instanceMatrix.needsUpdate = units.needsUpdate = true
         }
         if (!mesh.count) continue
         for (const [attribute, size] of [
@@ -494,6 +501,7 @@ export function fleet(scene, capacity = 36) {
           [mesh.instanceColor, 3],
           [dents, 4],
           [motion, 4],
+          [polish, 1],
         ]) {
           attribute.clearUpdateRanges()
           attribute.addUpdateRange(0, mesh.count * size)
@@ -504,82 +512,4 @@ export function fleet(scene, capacity = 36) {
   }
 }
 
-export function fireEngine() {
-  const s = sheet()
-  const spec = { length: 8.2, width: 2.5, height: 3.05, crest: 0.08, deck: 1 }
-  const frame = {
-    front: -4.1,
-    half: 1.25,
-    wheel: 0.5,
-    axleFront: -2.75,
-    axleRear: 2.1,
-    nose: 1.15,
-    belt: 1.5,
-    clear: 0.42,
-  }
-  const red = { color: 0xffffff, paint: 1, shine: 0.18 },
-    steel = { color: 0xb8bec4, shine: 0.35 },
-    white = { color: 0xf4f2ea, shine: 0.12 },
-    dark = { color: ink, shine: 0.1 },
-    window = { color: glass, shine: 0.55 }
-  const cabProfile = [
-    [-4.1, 0.55, 1.45],
-    [-4.06, 0.45, 1.6],
-    [-3.82, 0.42, 2.62],
-    [-3.6, 0.42, 2.82],
-    [-2.02, 0.42, 2.82],
-  ]
-  for (const side of [-1, 1]) {
-    for (let i = 1; i < cabProfile.length; i++) {
-      const [z0, b0, t0] = cabProfile[i - 1],
-        [z1, b1, t1] = cabProfile[i]
-      const x = side * 1.25
-      const face = [
-        [x, b0, z0],
-        [x, b1, z1],
-        [x, t1, z1],
-        [x, t0, z0],
-      ]
-      s.quad(...(side < 0 ? face : face.reverse()), { ...red, part: 'body' })
-    }
-    s.box(side * 1.255, 2.1, -3.2, 0.02, 0.86, 0.82, window)
-    s.box(side * 1.255, 2.1, -2.38, 0.02, 0.86, 0.56, window)
-    s.box(side * 1.258, 1.4, -2.72, 0.012, 1.9, 0.02, dark)
-    s.box(side * 1.27, 1.45, -2.86, 0.04, 0.05, 0.2, steel)
-    s.box(side * 1.258, 1.28, 1, 0.014, 0.22, 6.2, white)
-    s.box(side * 1.262, 1.12, 1, 0.014, 0.07, 6.2, { color: 0xe9d23c, shine: 0.2 })
-    for (let i = 0; i < 4; i++) {
-      const z = -1.2 + i * 1.28
-      s.box(side * 1.262, 1.98, z, 0.02, 1, 1.12, steel)
-      for (let j = 0; j < 5; j++) s.box(side * 1.275, 1.62 + j * 0.18, z, 0.01, 0.02, 1.1, dark)
-    }
-    s.box(side * 0.93, 1.02, -4.12, 0.42, 0.24, 0.06, { color: lens, shine: 0.5 })
-    s.box(side * 1.02, 1.15, 4.12, 0.2, 0.4, 0.05, { color: ember, shine: 0.4 })
-    s.box(side * 1.5, 2.15, -3.95, 0.16, 0.5, 0.12, dark)
-    s.box(side * 1.37, 2.36, -3.95, 0.2, 0.04, 0.05, dark)
-    s.box(side * 0.34, 3.32, 0.5, 0.07, 0.1, 7.1, steel)
-    for (const z of [frame.axleFront, frame.axleRear]) {
-      s.disc(side * 1.262, 0.52, z, 0.6, side, { color: 0x0c0d10, shine: 0 }, 18)
-      s.tire(side * 1.13, 0.5, z, 0.5, 0.3, side, z < 0)
-    }
-  }
-  for (let i = 0; i < 18; i++) s.box(0, 3.32, -2.9 + i * 0.4, 0.66, 0.05, 0.05, steel)
-  const slope = (z0, y0, z1, y1, style, half = 1.25) =>
-    s.quad([-half, y0, z0], [half, y0, z0], [half, y1, z1], [-half, y1, z1], style)
-  for (let i = 1; i < cabProfile.length; i++)
-    slope(cabProfile[i - 1][0], cabProfile[i - 1][2], cabProfile[i][0], cabProfile[i][2], red)
-  slope(-4.075, 1.66, -3.84, 2.56, window, 1.12)
-  slope(-4.1, 0.55, -4.1, 1.45, red)
-  s.box(0, 1.02, -4.13, 1.2, 0.36, 0.04, dark)
-  s.box(0, 0.6, -4.2, 2.5, 0.3, 0.3, white)
-  s.box(0, 1.28, -4.13, 2.1, 0.05, 0.05, { color: chrome, shine: 0.6 })
-  s.box(0, 1.8, 1.04, 2.5, 2.14, 6.14, red)
-  s.box(0, 2.94, 1.04, 2.5, 0.14, 6.14, white)
-  s.box(0, 0.62, 0.2, 2.1, 0.4, 7.4, dark)
-  s.box(0, 1.7, 4.12, 1.9, 1.5, 0.03, steel)
-  s.box(0, 0.64, 4.18, 2.44, 0.24, 0.16, white)
-  s.box(0, 2.95, -3, 1.9, 0.12, 0.34, dark)
-  s.box(0, 3.14, -1.65, 0.3, 0.5, 0.3, { color: 0xc9332a, shine: 0.2 })
-  s.box(0, 3.42, -1.95, 0.11, 0.11, 0.8, steel, 0.1)
-  return { parts: s.parts, spec, frame }
-}
+export const fireEngine = () => fireEngineBody(sheet())

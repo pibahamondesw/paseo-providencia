@@ -73,7 +73,7 @@ export function beetle() {
   glass.depthWrite = false
   const fascia = finish(0xff9710, 0.074, 70)
   fascia.color = paint.color
-  for (const outside of [paint, glass, red, lamp]) outside.onBeforeCompile = wetCoat
+  for (const outside of [paint, glass, red, lamp]) outside.onBeforeCompile = (shader) => wetCoat(shader)
   const add = (geo, mat, x = 0, y = 0, z = 0, parent = shell) => {
     const part = new T.Mesh(geo, mat)
     parent.add(part)
@@ -444,9 +444,9 @@ export function beetle() {
     red.emissive.setHex(car.brake ? 0xff1506 : night ? 0xc60d03 : 0x440000)
     lamp.emissive.setHex(night ? 0xfff1b5 : 0)
     paint.emissive.copy(paint.color).multiplyScalar(night ? 0.1 : 0)
-    paint.reflectivity = night ? 0.023 : 0.074
-    glass.reflectivity = night ? 0.08 : 0.32
-    chrome.reflectivity = night ? 0.35 : 0.88
+    paint.reflectivity = night ? 0.016 : 0.045
+    glass.reflectivity = night ? 0.07 : 0.24
+    chrome.reflectivity = night ? 0.3 : 0.7
     doors.update(driverOpen, passengerDoor, !disguised)
   }
   return { group, shell, cabin: cabinView.interior, update, mirrors: cabinView.mirrors }

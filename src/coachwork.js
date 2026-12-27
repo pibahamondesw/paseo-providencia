@@ -1,4 +1,5 @@
 import { clamp, lerp } from './drive.js'
+import { grilles, lamps, materials, tails } from './car-faces.js'
 
 const ink = 0x101216,
   trim = 0x1d2025,
@@ -6,8 +7,7 @@ const ink = 0x101216,
   chrome = 0xc9ced4,
   rubber = 0x131417,
   plate = 0xf4f2e8,
-  alloy = 0xb4bac1,
-  housing = 0x1b2027
+  alloy = 0xb4bac1
 
 export const lamp = { head: 2, tail: 3, right: 4, left: 5, running: 6 }
 
@@ -15,6 +15,7 @@ const heights = [0, 0.07, 0.17, 0.3, 0.44, 0.57, 0.68, 0.74, 0.83, 0.91, 0.965, 
 const profiles = {
   side: [-0.085, -0.024, -0.03, -0.052, -0.04, -0.014, 0.006, 0.012, -0.006, -0.03, -0.062, -0.115],
   nose: [-0.12, -0.03, 0, 0.004, 0, -0.008, -0.018, -0.028, -0.052, -0.1, -0.16, -0.25],
+  blunt: [-0.09, -0.03, 0, 0.004, 0.004, 0, -0.004, -0.008, -0.014, -0.03, -0.058, -0.12],
   tail: [-0.12, -0.04, 0, 0, -0.018, -0.032, -0.034, -0.03, -0.034, -0.05, -0.07, -0.105],
 }
 const sample = (list, v) => {
@@ -23,6 +24,7 @@ const sample = (list, v) => {
   return lerp(list[i - 1], list[i], clamp((v - heights[i - 1]) / (heights[i] - heights[i - 1]), 0, 1))
 }
 
+const smooth = (t) => t * t * (3 - 2 * t)
 const roundness = 0.6
 const arcSteps = 9
 const angleAt = (x) => Math.asin(clamp(x, 0, 1) ** (1 / roundness)) / (Math.PI / 2)
@@ -31,7 +33,7 @@ function outline(spec, frame) {
   const { front, half, wheel, axleFront, axleRear, doorFront, doorSplit, doorRear } = frame
   const rear = -front
   const reach = wheel + 0.06
-  const noseDepth = Math.min(0.6, axleFront - reach - front - 0.02),
+  const noseDepth = Math.min(spec.corner ?? 0.6, axleFront - reach - front - 0.02),
     tailDepth = Math.min(0.46, rear - axleRear - reach - 0.02)
   const arc = (end) =>
     Array.from({ length: arcSteps }, (_, i) => {
@@ -68,7 +70,7 @@ export function bodyShape(spec, frame) {
     rear = -front
   const deck = spec.pickup ? belt - 0.02 : belt * (1 + (spec.rise ?? (spec.deck === 1 ? 0.055 : 0.05)))
   const topAt = (z) => {
-    if (z < cowl) return lerp(nose, belt, clamp((z - front) / (cowl - front), 0, 1) ** 0.62)
+    if (z < cowl) return lerp(nose, belt, clamp((z - front) / (cowl - front), 0, 1) ** lerp(0.7, 1, spec.blunt ?? 0))
     if (spec.pickup) return z > doorRear + 0.05 ? deck : belt + 0.01
     return lerp(belt, deck, clamp((z - cowl) / (Math.min(tail, rear - 0.2) - cowl), 0, 1))
   }
@@ -88,8 +90,9 @@ export function bodyShape(spec, frame) {
       z = mix('z'),
       nx = mix('nx'),
       nz = mix('nz')
-    const end = z < 0 ? profiles.nose : profiles.tail
-    const inset = Math.abs(nz) * sample(end, v) + (1 - Math.abs(nz)) * sample(profiles.side, v)
+    const end = z < 0 ? lerp(sample(profiles.nose, v), sample(profiles.blunt, v), spec.blunt ?? 0) : sample(profiles.tail, v)
+    const flank = sample(profiles.side, v) * (v > 0.8 ? (spec.shoulder ?? 1) : 1)
+    const inset = Math.abs(nz) * end + (1 - Math.abs(nz)) * flank
     const arch = archAt(z)
     const y = Math.max(lerp(bottomAt(z), topAt(z), v), arch)
     const flare = arch && y < arch + 0.14 ? 0.034 * (1 - (y - arch) / 0.14) ** 0.7 : 0
@@ -171,12 +174,12 @@ function shell(s, spec, frame, livery, shape) {
     )
   }
   const spans = [-1, -0.92, -0.62, -0.3, 0, 0.3, 0.62, 0.92, 1]
-  const crown = (u, z) => (z < cowl ? 0.034 : 0.012) * (1 - u ** 4) + (z < cowl && Math.abs(Math.abs(u) - 0.62) < 0.01 ? 0.012 : 0)
+  const crown = (u, z) => (z < cowl ? 0.02 + 0.006 * (Math.abs(Math.abs(u) - 0.62) < 0.01 ? clamp((cowl - z) / 0.5, 0, 1) : 0) : 0.012) * (1 - u ** 4)
   const rimFront = pointAt(0, 1)[2],
     rimRear = pointAt(columns.length - 1, 1)[2]
   const lid = columns.map((_, i) => {
     const [x, y, z] = pointAt(i, 1)
-    return spans.map((u) => [u * x, y + crown(u, z) * clamp((z - rimFront) / 0.75, 0, 1) * clamp((rimRear - z) / 0.4, 0, 1), z])
+    return spans.map((u) => [u * x, y + crown(u, z) * smooth(clamp((z - rimFront) / 1.1, 0, 1)) * clamp((rimRear - z) / 0.4, 0, 1), z])
   })
   s.grid(
     lid,
@@ -259,6 +262,7 @@ function cabin(s, spec, frame, livery, { topAt }) {
         if (i >= rearStart) return glazed(j) && !spec.upright ? pane('body') : roofPaint('hatch')
         const k = i - sideStart
         const door = k < 3 ? `door ${word} front` : `door ${word} rear`
+        if (k >= 6 && spec.floating) return j < levels.length - 2 ? black : roofPaint('pillar')
         if (k < 1 || k >= 6) return roofPaint('pillar')
         if (j === 0) return { ...black, part: spec.blind && k > 2 ? 'body' : door }
         if (j >= 4) return j === 4 && !(spec.blind && k > 2) ? { ...black, part: k > 4 ? 'body' : door } : { ...roofPaint(j === 5 ? 'pillar' : 'roof'), part: 'body' }
@@ -293,67 +297,78 @@ function cabin(s, spec, frame, livery, { topAt }) {
   }
 }
 
-const grilles = {
-  slim: { upper: [0.5, 0.6, 0.69], lower: [0.62, 0.1, 0.29] },
-  wide: { upper: [0.6, 0.5, 0.7], lower: [0.7, 0.09, 0.27], bars: 2 },
-  hexagon: { upper: [0.5, 0.36, 0.72], lower: [0.72, 0.09, 0.22], bars: 4 },
-  split: { upper: [0.56, 0.42, 0.72], lower: [0.7, 0.09, 0.26], bars: 1, chrome: true },
-  low: { upper: [0.42, 0.62, 0.7], lower: [0.76, 0.1, 0.38], bars: 2 },
-  closed: { lower: [0.7, 0.09, 0.24] },
+const along = (points) => (typeof points === 'number' ? points : (f) => {
+  const at = f * (points.length - 1),
+    i = Math.min(points.length - 2, Math.floor(at))
+  return lerp(points[i], points[i + 1], at - i)
+})
+const layers = { dark: 0.008, paint: 0.012, trim: 0.013, garnet: 0.01, glass: 0.0155, pearl: 0.018, chrome: 0.02, head: 0.022, tail: 0.0165, signal: 0.0225, glow: 0.024, plate: 0.026 }
+
+function styleOf(kind, side, color) {
+  if (kind === 'trim') return { color, shine: color > 0x808080 ? 0.5 : 0.1 }
+  if (kind === 'plate') return { color: plate, shine: 0.05 }
+  if (kind === 'head') return { color: 0xf3f6f8, paint: lamp.head, shine: 0.7 }
+  if (kind === 'glow') return { color: 0xf5f8fb, paint: lamp.running, shine: 0.6 }
+  if (kind === 'tail') return { color: 0x9c1420, paint: lamp.tail, shine: 0.6 }
+  if (kind === 'signal') return { color: color ?? 0xd98b3a, paint: side > 0 ? lamp.right : lamp.left, shine: 0.5 }
+  return materials[kind]
+}
+
+function applyPatches(patches, columnAt, decal, tint) {
+  for (const side of [1, -1])
+    for (const [kind, from, to, low, high, color] of patches)
+      decal(side, columnAt(from), columnAt(to), along(low), along(high), styleOf(kind, side, color ?? tint), {
+        out: layers[kind],
+        across: Math.max(to - from > 0.3 ? 5 : 2, typeof low === 'object' ? (low.length - 1) * 2 : 1, typeof high === 'object' ? (high.length - 1) * 2 : 1),
+        up: 2,
+      })
+}
+
+const roundLamps = (inner, low, high) => {
+  const middle = (low + high) / 2,
+    radius = (high - low) / 2
+  const disc = (kind, grow, color) => {
+    const arc = Array.from({ length: 9 }, (_, i) => radius * grow * Math.sqrt(1 - (i / 4 - 1) ** 2))
+    return [kind, inner + 0.13 - 0.13 * grow, inner + 0.13 + 0.13 * grow, arc.map((r) => middle - r), arc.map((r) => middle + r), color]
+  }
+  return [disc('chrome', 1.1), disc('head', 0.9), ['signal', 0.95, 1, middle - 0.05, middle + 0.05]]
 }
 
 function face(s, spec, shape, decal) {
   const { noseColumn } = shape
-  const dark = { color: 0x0c0e11, shine: 0.05 }
-  const { upper, lower, bars = 0, chrome: bright } = grilles[spec.grille]
-  const eyes = spec.eyes ?? [0.5, 0.6, 0.76]
-  for (const side of [1, -1]) {
-    const strip = (x, low, high, style, out) => decal(side, noseColumn(0), noseColumn(x), low, high, style, { out })
-    if (upper) {
-      const [x, low, high] = upper
-      strip(x, (f) => low + 0.05 * f ** 3, (f) => high - 0.02 * f ** 3, dark, 0.008)
-      for (let n = 1; n <= bars; n++) {
-        const v = lerp(low, high, n / (bars + 1))
-        strip(x * 0.93, v - 0.008, v + 0.008, { color: bright ? chrome : 0x4a5058, shine: 0.5 }, 0.014)
-      }
-    }
-    const [x, low, high] = lower
-    strip(x, low, (f) => high - 0.05 * f ** 2, dark, 0.008)
-    decal(side, noseColumn(x + 0.1), noseColumn(0.97), 0.14, 0.3, { color: trim, shine: 0.2 }, { out: 0.009 })
-    decal(side, noseColumn(x + 0.16), noseColumn(0.93), 0.215, 0.25, { color: 0xe9eef2, paint: lamp.running, shine: 0.5 }, { out: 0.013 })
-    const [inner, bottom, top] = eyes
-    const slant = (f) => bottom + 0.035 * f,
-      crest = (f) => top + 0.03 * f
-    decal(side, noseColumn(inner), noseColumn(1) + 0.9, slant, crest, { color: housing, shine: 0.28 }, { out: 0.01, across: 7 })
-    const within = (f) => lerp(noseColumn(inner), noseColumn(1) + 0.9, f)
-    for (const f of [0.12, 0.36]) decal(side, within(f), within(f + 0.18), (g) => slant(f) + 0.02, (g) => crest(f) - 0.035, { color: 0xf3f6f8, paint: lamp.head, shine: 0.7 }, { out: 0.014, across: 2 })
-    decal(side, within(0.04), within(0.84), (f) => crest(f) - 0.026, (f) => crest(f) - 0.008, { color: 0xf5f8fb, paint: lamp.running, shine: 0.6 }, { out: 0.016, across: 6 })
-    decal(side, within(0.62), within(0.9), (f) => slant(0.7) + 0.012, (f) => slant(0.7) + 0.05, { color: 0xd98b3a, paint: side > 0 ? lamp.right : lamp.left, shine: 0.5 }, { out: 0.015, across: 3 })
-    if (spec.lightBar) strip(inner, top - 0.012, top + 0.008, { color: 0xf5f8fb, paint: lamp.running, shine: 0.6 }, 0.012)
-    strip(0.075, 0.6, 0.665, { color: chrome, shine: 0.7 }, 0.02)
-    strip(0.2, 0.33, 0.43, { color: plate, shine: 0.05 }, 0.018)
-  }
+  const columnAt = (x) => (x <= 1 ? noseColumn(x) : noseColumn(1) + (x - 1) * 9)
+  const [grille, ...opening] = spec.grille
+  const [style, ...eyes] = spec.lamps
+  applyPatches(
+    [
+      ...grilles[grille](...opening),
+      ...(spec.lower ? [['dark', 0, spec.lower[0], spec.lower[1], spec.lower[2]]] : []),
+      ...(grille === 'truck' || grille === 'seven' || spec.blunt > 0.9 ? [['trim', 0, 1, 0, 0.09, 0x23272c]] : []),
+      ...(style === 'round' ? roundLamps(...eyes) : lamps[style](...eyes)),
+      ['plate', 0, 0.2, 0.33, 0.43],
+    ],
+    columnAt,
+    decal,
+    0xc9c4b6,
+  )
 }
 
 function back(s, spec, shape, decal) {
   const { tailColumn } = shape
-  const red = { color: 0x9c1420, paint: lamp.tail, shine: 0.6 }
-  const [inner, low, high] = spec.tails ?? (spec.pickup || spec.blind ? [0.86, 0.5, 0.86] : [0.55, 0.66, 0.8])
-  for (const side of [1, -1]) {
-    const strip = (x, a, b, style, out) => decal(side, tailColumn(0), tailColumn(x), a, b, style, { out })
-    const outer = tailColumn(1) - 0.7
-    decal(side, tailColumn(inner), outer, (f) => low + 0.02 * f, (f) => high + 0.02 * f, { color: 0x3a0d12, shine: 0.3 }, { out: 0.01, across: 7 })
-    const within = (f) => lerp(tailColumn(inner), outer, f)
-    decal(side, within(0.05), within(0.94), high - 0.05, high + 0.004, red, { out: 0.015, across: 6 })
-    decal(side, within(0.5), within(0.94), low + 0.02, high - 0.055, red, { out: 0.014, across: 4 })
-    decal(side, within(0.08), within(0.46), low + 0.02, high - 0.06, { color: 0xc77a35, paint: side > 0 ? lamp.right : lamp.left, shine: 0.5 }, { out: 0.014, across: 3 })
-    if (spec.tailBar) strip(inner + 0.01, high - 0.035, high, red, 0.013)
-    strip(0.72, 0.08, 0.27, { color: trim, shine: 0.1 }, 0.008)
-    decal(side, tailColumn(0.5), tailColumn(0.64), 0.115, 0.165, { color: chrome, shine: 0.5 }, { out: 0.014 })
-    decal(side, tailColumn(0.78), tailColumn(0.93), 0.215, 0.25, { color: 0x8a1520, shine: 0.4 }, { out: 0.011 })
-    strip(0.22, 0.45, 0.56, { color: plate, shine: 0.05 }, 0.014)
-    strip(0.07, 0.7, 0.76, { color: chrome, shine: 0.7 }, 0.012)
-  }
+  const columnAt = (x) => (x <= 1 ? tailColumn(x) : tailColumn(1) - (x - 1) * 9)
+  const [style, ...area] = spec.tails
+  applyPatches(
+    [
+      ...tails[style](...area),
+      ['trim', 0, 0.72, 0.08, 0.27, trim],
+      ['trim', 0.5, 0.64, 0.115, 0.165, chrome],
+      ['trim', 0.78, 0.93, 0.215, 0.25, 0x8a1520],
+      ['plate', 0, 0.22, 0.45, 0.56],
+    ],
+    columnAt,
+    decal,
+    0xa5522c,
+  )
 }
 
 function flanks(s, spec, frame, shape, decal) {
@@ -414,6 +429,23 @@ const spokes = {
   turbine: { count: 9, width: 0.13, gap: 0, tone: 0xa7aeb6, rubber },
   dark: { count: 5, width: 0.2, gap: 0.26, tone: 0x565c63, rubber },
   steel: { count: 12, width: 0.24, gap: 0, tone: 0x9298a0, rubber },
+  black: { count: 14, width: 0.26, gap: 0, tone: 0x1b1c1f, rubber },
+  classic: { count: 7, width: 0.2, gap: 0, tone: 0xc2c7cc, rubber },
+  mesh: { count: 16, width: 0.07, gap: 0.12, tone: 0x9aa1a9, rubber },
+}
+
+function spareWheel(s, spec, { front, belt, wheel }) {
+  const rear = -front - 0.04
+  s.box(0, belt * 0.92, rear + 0.08, wheel * 1.5, wheel * 1.5, 0.17, { color: rubber, shine: 0.05 })
+  s.box(0, belt * 0.92, rear + 0.08, wheel * 1.86, wheel * 0.9, 0.16, { color: rubber, shine: 0.05 })
+  s.box(0, belt * 0.92, rear + 0.08, wheel * 0.9, wheel * 1.86, 0.16, { color: rubber, shine: 0.05 })
+  s.box(0, belt * 0.92, rear + 0.17, wheel * 0.9, wheel * 0.9, 0.02, { color: alloy, shine: 0.3 })
+}
+
+function pushBumper(s, { front, half, nose }) {
+  const steel = { color: 0x17181b, shine: 0.12 }
+  for (const side of [-1, 1]) s.box(side * half * 0.38, nose * 0.62, front - 0.1, 0.06, nose * 0.66, 0.07, steel)
+  for (const height of [0.36, 0.62, 0.88]) s.box(0, nose * height, front - 0.11, half * (height > 0.8 ? 0.82 : 1.05), 0.05, 0.05, steel)
 }
 
 export function coachwork(s, spec, frame, livery) {
@@ -426,9 +458,11 @@ export function coachwork(s, spec, frame, livery) {
   flanks(s, spec, frame, shape, decal)
   if (spec.cladding) arches(s, frame, shape)
   wheels(s, spec, frame)
+  if (spec.spare) spareWheel(s, spec, frame)
+  if (spec.bumperGuard) pushBumper(s, frame)
   if (spec.upright) {
     const rear = -frame.front
-    for (const side of [-1, 1]) s.box(side * frame.half * 0.4, 1.86, rear + 0.005, frame.half * 0.6, 0.62, 0.05, { color: glass, shine: 0.55 })
+    for (const side of [-1, 1]) s.box(side * frame.half * 0.4, 1.86, rear + 0.03, frame.half * 0.6, 0.62, 0.1, { color: glass, shine: 0.55 })
     s.box(0, 1.35, rear + 0.005, 0.02, 1.9, 0.05, { color: ink, shine: 0 })
   }
 }
