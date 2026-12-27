@@ -239,14 +239,14 @@ const painters = {
   },
   glass(s, x, y) {
     const { c, mask } = s
-    opening(s, x, y + 14, 128, 114, { frame: '#8d989f', panes: 2, furnished: 0.35, depth: 4 })
+    opening(s, x + 2, y + 19, 124, 106, { frame: '#66747c', panes: 2, furnished: 0.35, depth: 5, transom: 0.78 })
     c.fillStyle = '#56646d'
-    c.fillRect(x, y, 128, 14)
-    mask.fillStyle = '#b0b0b0'
-    mask.fillRect(x, y + 1.6, 128, 11)
+    c.fillRect(x, y, 128, 19)
+    mask.fillStyle = '#000'
+    mask.fillRect(x, y, 128, 19)
     c.fillStyle = '#a9b3b8'
     c.fillRect(x, y, 128, 1.6)
-    c.fillRect(x, y + 12.6, 128, 1.6)
+    c.fillRect(x, y + 17.4, 128, 1.6)
   },
 }
 
@@ -493,3 +493,20 @@ export function facadeTexture(size = 1024) {
   map.needsUpdate = true
   return map
 }
+
+export const windowLighting = `
+  vec3 windowHash(vec2 room){
+    vec3 h=fract(room.xyx*vec3(.1031,.1030,.0973));
+    h+=dot(h,h.yxz+33.33);
+    return fract((h.xxy+h.yzz)*h.zyx);
+  }
+  vec3 roomLight(vec2 storey,vec4 facade){
+    vec3 room=windowHash(floor(storey));
+    vec2 footprint=fwidth(storey);
+    float detail=1.-smoothstep(.18,.8,max(footprint.x,footprint.y));
+    float power=mix(.095,step(.65,room.x)*(.25+.34*room.y),detail);
+    vec3 lamp=mix(vec3(1.,.69,.35),vec3(.63,.8,1.),step(.79,room.z)*detail);
+    float height=mix(.72,.44+.56*fract(storey.y),detail);
+    return lamp*power*height*(.47+facade.rgb)*facade.a;
+  }
+`

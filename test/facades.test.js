@@ -4,7 +4,7 @@ import * as T from 'three'
 import { key, streetNetwork } from '../src/drive.js'
 import { cityPlaces } from '../src/places.js'
 import { allotUnits } from '../src/frontage.js'
-import { rentWalls, streetWalls } from '../src/tenancy.js'
+import { mustShareFront, rentWalls, streetWalls, tenantsOfLot } from '../src/tenancy.js'
 import { civicFront, civicLook, faithOf, isTemple, stainedWindows, templeFront, templeLook } from '../src/civic.js'
 import { shelves } from '../src/signboards.js'
 import { storefrontStyle } from '../src/brands.js'
@@ -105,4 +105,13 @@ test('Los letreros se empaquetan sin superponerse y las marcas conservan sus col
     spots.forEach((b, j) => assert.ok(i === j || a.row !== b.row || a.left + widths[i] <= b.left || b.left + widths[j] <= a.left))
   })
   assert.deepEqual(storefrontStyle({ name: 'Farmacias Cruz Verde', kind: 3, seed: 0.1 }), storefrontStyle({ name: 'Cruz Verde', kind: 3, seed: 0.9 }))
+})
+
+test('Un local principal comparte el muro cuando sus vecinos no caben a los costados', () => {
+  const beside = (...places) => places.map((t) => ({ t, sign: { name: String(t) } }))
+  assert.ok(mustShareFront(beside(-3), 9))
+  assert.ok(mustShareFront(beside(-7, -6), 18))
+  assert.ok(!mustShareFront(beside(-9, 9), 22))
+  const lots = [-10, 0, 10].map((middle) => tenantsOfLot(beside(-12, -7, 4.9, 9), middle, 10))
+  assert.deepEqual(lots.map((lot) => lot.length), [2, 1, 1])
 })

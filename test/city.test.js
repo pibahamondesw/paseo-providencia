@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { key, streetNetwork } from '../src/drive.js'
-import { streetRules } from '../src/rules.js'
-import { paintControl } from '../src/signs.js'
+import { distance, point, streetRules } from '../src/rules.js'
 import { cityPlaces } from '../src/places.js'
 import { publicEntrance, storefrontStyle } from '../src/frontage.js'
 import detail from '../public/detalle.json' with { type: 'json' }
@@ -39,38 +38,14 @@ test('Incluso un cruce sin semáforo tiene un poste con ambos nombres fuera de l
   assert.ok(network.closest(post.x, post.z, null, true).edge > 0.35)
 })
 
-test('Las placas con nombres comparten poste solo con los semáforos', () => {
-  for (const type of ['light', 'stop', 'yield', 'cross']) {
-    const plates = []
-    const m = {
-      x: 0,
-      z: 0,
-      dx: 0,
-      dz: -1,
-      post: 4.5,
-      width: 4,
-      type,
-      s: { name: 'Primera' },
-      crossStreet: { name: 'Segunda' },
-    }
-    paintControl(
-      { block() {}, strip() {} },
-      { face() {}, uv: [] },
-      (s, x, z, y) => plates.push({ s, x, z, y }),
-      m,
-    )
-    if (type !== 'light') {
-      assert.equal(plates.length, 0)
-      continue
-    }
-    assert.deepEqual(
-      plates.map((p) => p.s),
-      [m.s, m.crossStreet],
-    )
-    assert.equal(plates[0].x, plates[1].x)
-    assert.equal(plates[0].z, plates[1].z)
-    assert.ok(plates[1].y - plates[0].y > 0.46)
-    assert.ok(plates[0].y - 0.23 > 4.48)
+test('Los letreros de calle tienen un poste separado del semáforo', () => {
+  const network = streetNetwork(data.roads)
+  const { controls } = streetRules(network, data.marks)
+  const lights = controls.filter((m) => m.type === 'light' && m.s.streetSigns.length)
+  assert.ok(lights.length > 500)
+  for (const light of lights) {
+    const pole = point(light, -1.65, light.post)
+    for (const sign of light.s.streetSigns) assert.ok(distance(pole, sign) > 1.7)
   }
 })
 

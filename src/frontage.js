@@ -114,7 +114,7 @@ function vitrine(batches, wall, { from, to, low, high, out, room, frame = alloy,
   const { trim, block, panel } = facing(batches, wall)
   const middle = (from + to) / 2,
     wide = to - from
-  panel(batches.interiors, from, to, low, high, out, 0xffffff)
+  panel(batches.interiors, from, to, low, high, out + 0.012, 0xffffff)
   showInterior(batches.interiors, room, slice)
   if (base !== null) block(middle, out / 2 + 0.03, 0.02, wide, low - 0.02, out + 0.06, base)
   const bar = (t, y, w, h) => trim(t, out + 0.02, y, w, h, 0.07, frame)
@@ -193,7 +193,7 @@ function anonymousUnit(batches, wall, { from, to, wide }, { random, trade, pierT
   if (use > 0.78) {
     panel(windows, from, to, 0.05, 2.62, 0.08, 0xc9ccca)
     pickCell(windows, random() < 0.4 ? 'tagged' : 'shutter', trade)
-  } else vitrine(batches, wall, { from, to, low: 0.32, high: 2.62, out: 0.08, room: trading ? room : 'deco', frame: random() < 0.5 ? alloy : silverFrame })
+  } else vitrine(batches, wall, { from, to, low: 0.32, high: 2.62, out: 0.08, room: trading ? room : ['deco', 'cafe', 'boutique', 'salon', 'restaurant', 'gym'][Math.floor(use * 100) % 6], frame: random() < 0.5 ? alloy : silverFrame })
   block(middle, 0.13, 2.62, wide - 0.02, 0.62, 0.26, trading ? Number('0x' + tone.slice(1)) : pierTone)
   if (!trading) return
   const half = Math.min(1.7, (to - from) / 2 - 0.1)

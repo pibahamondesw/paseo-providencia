@@ -1,3 +1,5 @@
+import { plantKitchenOf } from './plant-kitchens.js'
+
 const white = 0xffffff
 
 const disc = (c, x, y, r, tone) => {
@@ -24,6 +26,26 @@ const cross = (tone, back) => (c) => {
   plate(c, 23, 12, 14, 40, 2, tone)
   plate(c, 10, 25, 40, 14, 2, tone)
 }
+
+function bci(c, width) {
+  const scale = Math.min(1.85, (width - 8) / 65)
+  c.save()
+  c.translate((width - 65 * scale) / 2, (64 - 30 * scale) / 2)
+  c.scale(scale, scale)
+  const fill = (tone, path) => {
+    c.fillStyle = tone
+    c.fill(new Path2D(path), 'evenodd')
+  }
+  fill('#ef3942', 'M0 27 Q0 23 8 18 Q19 12 18.7 7.5 C18.7 3 25 3.4 24.6 7.8 Q24 12 16.6 16 Q5.8 22 6 27 C6 31 0 31 0 27Z')
+  fill('#0c9647', 'M17.7 16.2 Q24 19.5 24.6 23.5 C24.8 27 19.2 27.4 20 23 Q21 19 17.5 17.4 Q17 16.8 17.7 16.2Z')
+  fill('#fdd700', 'M8.6 25 Q8.6 23 13 20 C20 15 21 25 13.5 26.2 Q8.5 27 8.6 25Z')
+  fill('#2c70b8', 'M4.7 4.6 C4.4 -1.5 14 -1.8 12.7 5.3 Q11.3 13 16.4 14.8 Q18.6 16.4 14 16 Q5 10 4.7 4.6Z')
+  fill('#000', 'M28.5 5.4 H36 Q43 5.4 43 12 Q43 14 41.3 16 Q43.6 17.5 43.6 21 Q43.6 27.8 36 27.8 H28.5Z M32.4 9.3 H36 C40 9.3 40 14.2 36 14.2 H32.4Z M32.4 18 H36 C41 18 41 24 36 24 H32.4Z')
+  fill('#000', 'M59.2 13.2 L56.6 16 C53.8 12.7 48.8 14.5 48.8 19.3 C48.8 24 53.8 25.7 56.4 22.8 L59 25.5 C54 31 45 27.7 45 19.3 C45 11 54 7.6 59.2 13.2Z M61 10.5 H64.8 V27.8 H61Z')
+  disc(c, 62.9, 6.4, 2.1, '#000')
+  c.restore()
+}
+
 const emblems = {
   greenCross: cross('#ffffff', '#00a94f'),
   blueCross: cross('#ffffff', '#1273c4'),
@@ -50,9 +72,6 @@ const emblems = {
     poly(c, '#ffffff', [[20, 40], [22, 22], [31, 6], [31, 20], [42, 30], [40, 42]])
   },
   orangeSquare: (c) => plate(c, 6, 8, 48, 48, 9, '#ec7000'),
-  bars(c) {
-    ;['#e4002b', '#ffb81c', '#00a651', '#0072ce'].forEach((tone, i) => poly(c, tone, [[8 + i * 12, 50], [18 + i * 12, 50], [26 + i * 12, 14], [16 + i * 12, 14]]))
-  },
   stripes(c) {
     for (let i = 0; i < 3; i++) plate(c, 6, 13 + i * 14, 46 - i * 8, 9, 2, '#ffffff')
   },
@@ -109,6 +128,19 @@ const emblems = {
     c.quadraticCurveTo(40, 32, 26, 52)
     c.stroke()
   },
+  leaf(c) {
+    c.beginPath()
+    c.moveTo(12, 52)
+    c.bezierCurveTo(4, 20, 26, 8, 52, 10)
+    c.bezierCurveTo(54, 36, 40, 56, 12, 52)
+    c.fill()
+    c.strokeStyle = 'rgba(0, 0, 0, 0.4)'
+    c.lineWidth = 3
+    c.beginPath()
+    c.moveTo(14, 50)
+    c.quadraticCurveTo(26, 32, 44, 18)
+    c.stroke()
+  },
   fork(c) {
     for (const x of [14, 21, 28]) c.fillRect(x, 8, 4, 18)
     c.fillRect(14, 24, 18, 6)
@@ -133,7 +165,7 @@ const brands = [
   [/scotiabank/i, { back: 0xec111a, ink: white, font: `700 42px ${round}` }],
   [/ita[uú]/i, { back: 0xffffff, ink: 0x003399, emblem: 'orangeSquare', font: `800 44px ${round}` }],
   [/banco ?estado/i, { back: 0xf36f21, ink: white, emblem: 'stripes', font: `700 42px ${round}` }],
-  [/bci/i, { back: 0xffffff, ink: 0x1d1d1b, emblem: 'bars', font: `800 46px ${round}` }],
+  [/\bbci\b/i, { back: white, ink: 0x000000, logo: bci }],
   [/banco de chile|edwards/i, { back: 0x002464, ink: white, font: `600 40px Georgia, serif` }],
   [/bice/i, { back: 0x0b3d91, ink: white, font: `700 42px ${sans}` }],
   [/banco falabella|falabella/i, { back: 0x00693c, ink: white, font: `700 42px ${round}` }],
@@ -207,13 +239,22 @@ const muted = [
 ]
 
 const hex = (tone) => '#' + tone.toString(16).padStart(6, '0')
-const brandOf = (name) => brands.find(([pattern]) => pattern.test(name))?.[1]
+const kitchenBrand = (name) => {
+  const kitchen = plantKitchenOf(name)
+  return kitchen && { ...kitchen, emblem: 'leaf' }
+}
+const brandOf = (name) => kitchenBrand(name) ?? brands.find(([pattern]) => pattern.test(name))?.[1]
 
 export function storefrontStyle({ name, kind, seed }) {
   const brand = brandOf(name)
   if (brand) return [brand.back, brand.ink]
   const own = muted[Math.floor(seed * muted.length) % muted.length]
   return [own, own, [0x1b1b1f, 0xf4c542], [0x12824f, white], [0x123c7c, white], own, [0x183657, 0xffebbc], [0x117595, white]][kind] ?? own
+}
+
+export function dressed(place, seed = Math.abs(place.x * 0.731 + place.z * 0.417) % 1) {
+  const sign = { name: place.name, kind: place.kind, x: place.x, z: place.z, seed, place }
+  return { ...sign, colors: storefrontStyle(sign) }
 }
 
 export function paintSign(c, { name, colors, seed = 0, kind, letters }, width) {
@@ -236,6 +277,7 @@ export function paintSign(c, { name, colors, seed = 0, kind, letters }, width) {
       c.strokeRect(6, 6, width - 12, 52)
     }
   }
+  if (brand?.logo) return brand.logo(c, width)
   c.textAlign = 'left'
   c.textBaseline = 'middle'
   c.font = letters ?? brand?.font ?? casual[Math.floor(seed * 97) % casual.length]

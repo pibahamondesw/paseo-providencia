@@ -678,11 +678,11 @@ function board(box, plane, x, z, lines) {
 }
 
 function facade(stop) {
-  const { shop, door, outward } = stop
+  const { shop, door, facade, outward } = stop
   const look = looks[shop.name]
   const height = 4.05
   const group = new T.Group()
-  group.position.set(door.x, elevation(door.x, door.z) + pavement, door.z)
+  group.position.set(facade.x, elevation(facade.x, facade.z) + pavement, facade.z)
   const yaw = Math.atan2(-outward.dx, outward.dz)
   group.rotation.set(slope(door, yaw), -yaw, slope(door, yaw + Math.PI / 2), 'YXZ')
   const cube = new T.BoxGeometry(),
@@ -738,7 +738,7 @@ function facade(stop) {
 }
 
 export function storefronts(scene, network) {
-  const shops = restaurants.map((shop) => restaurantStop(network, shop))
+  const shops = restaurants.filter(({ tenant }) => !tenant).map((shop) => restaurantStop(network, shop))
   for (const stop of shops) {
     Object.assign(stop, facade(stop))
     scene.add(stop.group)

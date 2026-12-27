@@ -3,6 +3,19 @@ export const tenantsBeside = (tenants, start, spare, w) => {
   return tenants.filter(({ t }) => (middle < 0 ? t < 0 : t >= 0)).map(({ t, sign }) => ({ t: Math.max(-spare / 2, Math.min(spare / 2, t - middle)), sign }))
 }
 
+const widestShop = 11
+const narrowestUnit = 3.4
+const unitsIn = (spare) => (spare > 1.8 ? Math.max(1, Math.floor(spare / narrowestUnit)) : 0)
+
+export function mustShareFront(tenants, w) {
+  const spare = (w - Math.min(w - 0.12, widestShop)) / 2
+  const left = tenants.filter(({ t }) => t < 0).length
+  return Math.max(left, tenants.length - left) > unitsIn(spare)
+}
+
+export const tenantsOfLot = (tenants, middle, size) =>
+  tenants.filter(({ t }) => t >= middle - size / 2 && t < middle + size / 2).map(({ t, sign }) => ({ t: t - middle, sign }))
+
 export function streetWalls(pos, network) {
   return pos.map((a, i) => {
     const d = pos[(i + 1) % pos.length]

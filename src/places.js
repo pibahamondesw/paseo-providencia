@@ -1,11 +1,16 @@
+import { withPlantKitchens } from './plant-kitchens.js'
 import { key, randomSource, tile } from './drive.js'
 import { across, along, distance, point } from './rules.js'
 import { crossesRiver, railings, riverChannel } from './terrain.js'
 import { contains, penetration } from './impact.js'
+import { monttBlock } from './paving.js'
+import { coniferShape } from './evergreens.js'
 import { treeShape } from './trees.js'
+import { towerLook } from './skyline.js'
 import { reservedSpots } from './shops.js'
 import { surveyedSector } from './sector.js'
 import { stationAt } from './stations.js'
+import { isDealer, showroomAt } from './showrooms.js'
 import { landmarkFootprints, replacedBuildings } from './landmarks.js'
 
 const sidewalkWidth = 3.35
@@ -77,17 +82,33 @@ function pathCrossing(i, j) {
   return { x, z }
 }
 
+const towerHeight = 19
 export const metroSize = { halfLength: 2.7, halfWidth: 1.05, depth: 2.7 }
 const clearOfWalkers = 2.65
 
-function metroEntrance(network, p, station, ref, margin) {
+const stairShifts = [0, 1.5, -1.5, 3, -3, 4.5, -4.5, 6, -6, 8, -8, 10, -10]
+const stairSpan = { back: metroSize.halfLength + 0.4, front: metroSize.halfLength + 1.6, half: metroSize.halfWidth + 0.45 }
+
+export function overStairs(entrance, p, margin = 0) {
+  const t = along(entrance, p)
+  return t > -stairSpan.back - margin && t < stairSpan.front + margin && Math.abs(across(entrance, p)) < stairSpan.half + margin
+}
+
+function stairOutline(entrance) {
+  const points = []
+  for (let t = -stairSpan.back; t <= stairSpan.front + 0.01; t += (stairSpan.back + stairSpan.front) / 6)
+    for (const o of [-stairSpan.half, 0, stairSpan.half]) points.push(point(entrance, t, o))
+  return points
+}
+
+function metroEntrance(network, p, station, ref, margin, shift = 0) {
   const near = network.closest(p.x, p.z, null, true)
   if (!near) return null
   const s = near.s
   const offset = across(s, p)
   const side = Math.sign(offset) || 1
   const curb = Math.max(margin, Math.abs(offset) - s.width)
-  const center = point(s, along(s, p), side * (s.width + curb))
+  const center = point(s, along(s, p) + shift, side * (s.width + curb))
   const heading = hash(p.x, p.z) < 0.5 ? 1 : -1
   const frame = { ...center, dx: s.dx * heading, dz: s.dz * heading }
   const [a, b, c, d] = rectangle(frame, 0, 0, metroSize.halfLength, metroSize.halfWidth)
@@ -119,6 +140,7 @@ export function cityPlaces(data, network, detail = null) {
     games = spatialIndex(),
     parapets = spatialIndex()
   const schools=[]
+  const towers = []
   const canopies = new Set(detail?.fuel?.map(([, canopy]) => canopy)),
     roofs = new Map(),
     shopHouses = new Map()
@@ -137,6 +159,10 @@ export function cityPlaces(data, network, detail = null) {
       civic: detail?.civic?.[index],
       finish: detail?.sector?.finishes[index],
       roof: detail && parseInt(detail.roofs.palette[parseInt(detail.roofs.data[index], 12)], 16),
+    }
+    if (place.height >= towerHeight && !place.landmark && !canopies.has(index)) {
+      place.look = towerLook(path, place.height)
+      towers.push(place)
     }
     if (canopies.has(index)) roofs.set(index, place)
     else houses.add(path, place)
@@ -157,7 +183,15 @@ export function cityPlaces(data, network, detail = null) {
         z,
         radius: /Obelisco|Virgen de la Inm|Fuente/.test(name) ? 4.5 : type === 'bust' ? 0.5 : 1.1,
       })
-  for (const [x, z, name, kind] of detail?.shops ?? []) signs.add([[x, z]], { x, z, name, kind })
+  const dealers = []
+  const shopSign = (x, z, name, kind) => {
+    const sign = { x, z, name, kind }
+    signs.add([[x, z]], sign)
+    if (kind === 5 && isDealer(name)) dealers.push(sign)
+  }
+  const shops = detail?.shops && withPlantKitchens(detail.shops)
+  for (const shop of shops ?? []) shopSign(...shop)
+  if (detail?.shops && !dealers.some(({ name }) => name === 'Red Cars Bilbao')) shopSign(-579, 1406, 'Red Cars Bilbao', 5)
   for (const path of data.parks) greens.add(path, path)
 
   const memo = (build) => {
@@ -188,15 +222,21 @@ export function cityPlaces(data, network, detail = null) {
   network.forecourt = onForecourt
   const subway = spatialIndex(),
     subwayEntrances = []
+  const onStairs = (p, margin = 0) => subwayEntrances.some((entrance) => distance(entrance, p) < 9 + margin && overStairs(entrance, p, margin))
+  const fitsStairs = (candidate) =>
+    stairOutline(candidate).every((p) => streetEdge(p.x, p.z) > 0.45 && !inBuilding(p, 0.35) && !onForecourt(p, 0.5) && !onStairs(p, 0.6)) &&
+    !candidate.street.stops?.some((stop) => distance(stop, candidate) < 7)
   for (const [x, z, station, ref] of detail?.metro ?? []) {
-    const entrance = [clearOfWalkers, metroSize.halfWidth + 0.5]
-      .map((margin) => metroEntrance(network, { x, z }, station, ref, margin))
-      .find((candidate) => candidate && !inBuilding(candidate, 1.1))
-    if (!entrance) continue
+    const candidates = [clearOfWalkers, metroSize.halfWidth + 0.5].map((margin) =>
+      stairShifts.map((shift) => metroEntrance(network, { x, z }, station, ref, margin, shift)).filter(Boolean),
+    )
+    const entrance = candidates.flat().find(fitsStairs) ?? candidates.map(([first]) => first).find((first) => first && !inBuilding(first, 1.1))
+    if (!entrance || (!ref && subwayEntrances.some((other) => distance(other, entrance) < 9))) continue
     subway.add(entrance.walls, entrance)
     subwayEntrances.push(entrance)
   }
 
+  network.metro = subwayEntrances
   const sector = detail?.sector && surveyedSector(detail.sector, detail.trees, { streetEdge, inBuilding, reserved })
 
   const overhang = 1
@@ -252,6 +292,7 @@ export function cityPlaces(data, network, detail = null) {
           s.stops?.some((p) => Math.hypot(p.x - x, p.z - z) < 4.8) ||
           reserved.has(x, z) ||
           onForecourt({ x, z }, 1) ||
+          onStairs({ x, z }, 0.7) ||
           t < start + 1 ||
           t > stop - 1 ||
           streetEdge(s.x + dx * t - dz * o, s.z + dz * t + dx * o, s) < 2.2 ||
@@ -287,7 +328,8 @@ export function cityPlaces(data, network, detail = null) {
           s.marks?.some((m) => Math.abs(m.t - t) < 2.4) ||
           s.stops?.some((p) => distance(p, spot) < 4.8) ||
           reserved.has(spot.x, spot.z) ||
-          onForecourt(spot, 1)
+          onForecourt(spot, 1) ||
+          onStairs(spot, 0.7)
         )
           continue
         if (
@@ -359,7 +401,7 @@ export function cityPlaces(data, network, detail = null) {
       for (const shift of [2.9, -2.9, 4.4, -4.4]) {
         const pose = { ...point(door, 2.6, shift), dx: door.dx, dz: door.dz }
         const exit = point(pose, door.edge - 2.6)
-        if (inBuilding(pose, 2.3) || channel.distance(pose.x, pose.z) < 30) continue
+        if (inBuilding(pose, 2.3) || [pose, exit].some((p) => onStairs(p, 2)) || channel.distance(pose.x, pose.z) < 30) continue
         const s = door.s
         const t = along(s, pose)
         if (t < 14 || t > s.length - 20 || s.marks?.some((m) => Math.abs(m.t - t) < 9)) continue
@@ -425,12 +467,40 @@ export function cityPlaces(data, network, detail = null) {
     const o = side * (s.width + sidewalkWidth + 0.12)
     const clear = (t) => {
       const p = point(s, t, o)
-      return !inBuilding(p, 0.3) && !onForecourt(p, 0.5) && streetEdge(p.x, p.z, s) > sidewalkWidth - 0.2 && streetEdge(p.x, p.z) > sidewalkWidth - 0.2
+      return !inBuilding(p, 0.3) && !onForecourt(p, 0.5) && !onStairs(p, 0.9) && streetEdge(p.x, p.z, s) > sidewalkWidth - 0.2 && streetEdge(p.x, p.z) > sidewalkWidth - 0.2
     }
     return { s, side, o, start, stop, clear, depth: Math.min(yard, 7), doorT: along(s, door) }
   }
+  const publicDoors = spatialIndex()
+  for (const building of shopHouses.values()) {
+    if (!building.civic?.[0] || fencedKinds.includes(building.civic[1])) continue
+    const door = entrance(building)
+    if (door) publicDoors.add(rectangle(door, door.edge / 2, 0, door.edge / 2 + 1, door.wide / 2 + 1), door)
+  }
+  const blocksAccess = ({ path }) => {
+    const [[x, z], [u, v]] = path
+    const steps = Math.max(1, Math.ceil(Math.hypot(u - x, v - z)))
+    for (let i = 0; i <= steps; i++) {
+      const p = { x: x + (u - x) * i / steps, z: z + (v - z) * i / steps }
+      if (reserved.has(p.x, p.z) || onStairs(p, 0.5)) return true
+      for (const door of publicDoors.at(key(p.x, p.z)))
+        if (Math.abs(across(door, p)) < door.wide / 2 + 0.2 && along(door, p) > -0.3 && along(door, p) < door.edge) return true
+    }
+    return false
+  }
   const fences = memo((k) => {
     const pieces = [...(sector?.at(k).fences ?? [])]
+    for (const s of network.cells.get(k) ?? []) {
+      if (!monttBlock(s) || key(s.x, s.z) !== k) continue
+      const edge = (t) => point(s, t, -s.width - 0.25)
+      for (let t = 6; t + 7 < s.length - 4; t += 9) {
+        const middle = edge(t + 3.5)
+        if (s.stops?.some((stop) => distance(stop, middle) < 9) || s.marks?.some((m) => distance(m, middle) < 9)) continue
+        if (furniture(s).some((p) => Math.abs(along(s, p) - t - 3.5) < 4 && across(s, p) > -s.width - 0.9 && across(s, p) < 0)) continue
+        const path = [t, t + 7].map(edge).map(({ x, z }) => [x, z])
+        pieces.push({ kind: 'fence', fence: 'pedestrian', path, tone: 0x234035 })
+      }
+    }
     const gates = driveways(k).map((home) => home.t)
     for (const door of entrances(k)) {
       const yard = frontYard(door)
@@ -457,7 +527,7 @@ export function cityPlaces(data, network, detail = null) {
             if (end - t > 0.6) {
               const p = point(s, t, o),
                 q = point(s, end, o)
-              pieces.push({ kind: style === 'wall' ? 'wall' : 'fence', fence: style, tone, seed, path: [[p.x, p.z], [q.x, q.z]] })
+              pieces.push({ kind: style === 'wall' ? 'wall' : 'fence', fence: style, tone, seed, side, path: [[p.x, p.z], [q.x, q.z]] })
             }
             t = end + 1
           }
@@ -473,11 +543,11 @@ export function cityPlaces(data, network, detail = null) {
         if (lot < count - 1 || clear(to)) {
           const p = point(s, to, o),
             q = point(s, to, o + side * Math.min(depth, size * 0.8))
-          if (!inBuilding(p, 0.2)) pieces.push({ kind: 'wall', fence: 'divider', tone, seed, path: [[p.x, p.z], [q.x, q.z]] })
+          if (!inBuilding(p, 0.2) && !onStairs(p, 0.6) && !onStairs(q, 0.6)) pieces.push({ kind: 'wall', fence: 'divider', tone, seed, path: [[p.x, p.z], [q.x, q.z]] })
         }
       }
     }
-    return pieces
+    return pieces.filter((piece) => !blocksAccess(piece))
   })
 
   const fencesTouching = (k) =>
@@ -635,13 +705,13 @@ export function cityPlaces(data, network, detail = null) {
         if (!isOpenGreen(x, z, 0.8)) continue
         const item = { x, z, seed: hash(x, z) }
         if (choice < 0.4) {
-          const shape = treeShape(item.seed, clearanceFromBuildings(item))
+          const roomy = treeShape(item.seed, clearanceFromBuildings(item))
+          const shape = item.seed < 0.2 && roomy?.crown > 1.7 ? coniferShape(item.seed) : roomy
           if (shape)
             result.trees.push({
               ...item,
               shape,
               onGrass: true,
-              conifer: item.seed < 0.2 && shape.crown > 1.7,
               radius: shape.girth * 1.1,
             })
         } else if (choice < 0.58) result.bushes.push(item)
@@ -731,9 +801,24 @@ export function cityPlaces(data, network, detail = null) {
     return tenants(door.building).reduce((best, sign) => (distance(sign, door) < (best ? distance(best, door) : 26) ? sign : best), null)
   })
 
-  const stationSolids = spatialIndex()
+  const commercialSolids = spatialIndex()
   for (const { solids } of stations)
-    for (const solid of solids) stationSolids.add(solid.path ?? [[solid.x, solid.z]], solid)
+    for (const solid of solids) commercialSolids.add(solid.path ?? [[solid.x, solid.z]], solid)
+  const displayCars = []
+  const clearDisplay = (p) =>
+    streetEdge(p.x, p.z) > sidewalkWidth && !inBuilding(p, 0.12) && !onStairs(p, 1) && !onForecourt(p, 1)
+  for (const sign of dealers) {
+    const house = landlord(sign)
+    if (!house || house.civic || house.finish || house.institution || house.height < 5 || tenants(house).length !== 1) continue
+    const door = entrance(house)
+    if (!door || door.wide < 10 || signOf(door) !== sign) continue
+    door.shop = true
+    door.showroom = showroomAt(door, sign.name, clearDisplay)
+    for (const car of door.showroom.cars) {
+      displayCars.push(car)
+      commercialSolids.add(car.path, car)
+    }
+  }
 
   const cellSolids = memo((k) => {
     const { trees, lamps, plazas, games: yards } = garden(k)
@@ -752,7 +837,7 @@ export function cityPlaces(data, network, detail = null) {
       ...lamps.map(({ x, z }) => ({ kind: 'lamp', x, z, radius: 0.09 })),
       ...plazas.flatMap(plazaSolids),
       ...(sector?.solids(k) ?? []),
-      ...stationSolids.at(k),
+      ...commercialSolids.at(k),
       ...yards,
     ]
   })
@@ -785,7 +870,7 @@ export function cityPlaces(data, network, detail = null) {
       .flatMap(furniture)
       .filter((item) => !item.radius && key(item.x, item.z) === k)
     const tables = entrances(k).flatMap((door) =>
-      door.shop && door.seed < 0.5
+      door.shop && !door.building.civic && signOf(door)?.kind <= 2 && door.seed < 0.5
         ? [-1, 1]
             .map((side) => ({ ...point(door, 0.95, side * 2.3), yaw: Math.atan2(door.dx, -door.dz) }))
             .filter(({ x, z }) => streetEdge(x, z) > 1.9 && !inBuilding({ x, z }, 0.5))
@@ -809,9 +894,11 @@ export function cityPlaces(data, network, detail = null) {
     reserved, schools, shops:detail?.shops,
     vegetation,
     isGreen,
+    streetEdge,
     signOf,
     tenants,
     furniture,
+    displayCars,
     stations,
     entrance,
     entrances,
@@ -819,6 +906,8 @@ export function cityPlaces(data, network, detail = null) {
     garden,
     parapets: (k) => parapets.at(k).filter((wall) => key(...wall.path[0]) === k),
     metro: subwayEntrances,
+    onStairs,
+    towers,
     fences,
     solidsNear,
     propsNear: (p, reach) => near(p, reach, props),

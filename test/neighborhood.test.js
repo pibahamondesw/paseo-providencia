@@ -39,7 +39,7 @@ test('La inclinación de una moto no gira al auto, la bicicleta ni las luces del
   const frame = () => render({ x: 0, z: 0, damage: 0 }, { target: { x: 999, z: 999 } })
   frame()
   const mesh = (type) =>
-    scene.children.find((m) => m.isInstancedMesh && m.geometry.type === type && !m.material.transparent)
+    scene.children.find((m) => m.isInstancedMesh && m.geometry.type === type && m.material.depthWrite)
   const bulbs = mesh('CircleGeometry')
   const pose = (batch, i) => {
     const matrix = new T.Matrix4()
@@ -191,7 +191,7 @@ test('Los focos antes y después del cruce cambian juntos y miran hacia el condu
   }
   const world = { cars: [], controls: [light], people: [], games: [], hazards: [], police: [] }
   const render = neighborhood(scene, world)
-  const bulbs = scene.children.find((m) => m.geometry?.type === 'CircleGeometry' && !m.material.transparent)
+  const bulbs = scene.children.find((m) => m.geometry?.type === 'CircleGeometry' && m.material.userData.softenName === 'led')
   const pose = new T.Matrix4()
   for (const [time, index, color] of [
     [0, 2, 0x00ff88],

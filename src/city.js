@@ -7,13 +7,13 @@ import { atlasSize, paintVitrines } from './vitrines.js'
 import { ledges, pitchedRoof } from './roofline.js'
 import { characterOf } from './character.js'
 import { civicFront, civicLook, isTemple, stainedWindows, templeFront, templeLook } from './civic.js'
-import { civicWall, rentWalls, streetWalls, tenantsBeside } from './tenancy.js'
+import { civicWall, mustShareFront, rentWalls, streetWalls, tenantsBeside, tenantsOfLot } from './tenancy.js'
 import { signLedger } from './signboards.js'
 import { overheadCables, paveRoad, asphaltTone, roadTone, stormDrain, wearRoad } from './paving.js'
 import { placeStopSigns, stopSignMaterial } from './stop-signs.js'
 import { drawBends, drawSidewalk, markSurface } from './curbs.js'
 import * as T from 'three'
-import { paintControl, signFace, signTexture } from './signs.js'
+import { busMarkings, paintControl, signFace, signTexture } from './signs.js'
 import { drawTree } from './trees.js'
 import { drawGarden, flatQuad } from './greenery.js'
 import {
@@ -25,11 +25,14 @@ import {
   publicEntrance,
   shopWindows,
 } from './frontage.js'
-import { storefrontStyle } from './brands.js'
+import { dressed } from './brands.js'
 import { finishedWall, finishes, rooftop } from './parkland.js'
 import { drawStation } from './forecourt.js'
+import { drawShowroom } from './showrooms.js'
 import { key, randomSource } from './drive.js'
 import { applySurface, glazedSurface, groundSurface, vitrineSurface } from './surfaces.js'
+import { wallArt } from './wall-art.js'
+import { streetLighting } from './street-lighting.js'
 import { downpour, wetness, windowClock } from './atmosphere.js'
 import { foliageMaterial, sprayLeaves } from './foliage.js'
 
@@ -162,7 +165,7 @@ class Batch {
   }
 }
 
-function lamp(b, s, x, z, side, lights, pool) {
+function lamp(b, s, x, z, side, lights, lamps) {
   const yaw = s.yaw - Math.PI / 2
   const arm = (d, y, w, h, l, c) => b.block(x + s.dz * side * d, y, z - s.dx * side * d, w, h, l, c, yaw)
   arm(0, 0, 0.15, 6.75, 0.15, 0x364554)
@@ -173,7 +176,7 @@ function lamp(b, s, x, z, side, lights, pool) {
     v = z - s.dx * side * 1.96
   if(Math.sin(x*.1+z*.33)>.977)return
   lights.block(u, 6.57, v, 0.41, 0.085, 1.03, 0xfff2b3, yaw)
-  pool.face([u - 9, 0.2, v + 9], [u + 9, 0.2, v + 9], [u + 9, 0.2, v - 9], [u - 9, 0.2, v - 9], 0xffc77f)
+  lamps.push([u, v])
 }
 
 export function signAtlas(roads) {
@@ -261,7 +264,7 @@ export function signAtlas(roads) {
 const sidewalkTone = 0xb3aea3,
   roadPaint = 0xe6e3d9
 
-function street(s, network, b, asphalt, detail, random, sign, panels, lights, pool, places) {
+function street(s, network, b, asphalt, detail, random, sign, panels, lights, lamps, places) {
   const { length, width, lanes, dx, dz } = s
   b.strip(s, -0.2, length + 0.2, 0, 2 * width + 6.8, -0.045, sidewalkTone)
   b.disk(s.x, s.z, width + 3.4, -0.046, sidewalkTone)
@@ -270,7 +273,7 @@ function street(s, network, b, asphalt, detail, random, sign, panels, lights, po
   const furniture = places.furniture(s)
   if (!crossesRiver(s, places.channel)) overheadCables(detail, s, furniture.filter((item) => item.kind === 'lamp'))
   for (const item of furniture) {
-    if (item.kind === 'lamp') lamp(b, s, item.x, item.z, item.side, lights, pool)
+    if (item.kind === 'lamp') lamp(b, s, item.x, item.z, item.side, lights, lamps)
     else if (item.kind === 'tree') drawTree(b, item, random)
   }
   for (const [x, z] of [
@@ -293,13 +296,16 @@ function street(s, network, b, asphalt, detail, random, sign, panels, lights, po
     const start = corners.find((c) => c.start)?.trim ?? 0
     const stop = length - (corners.find((c) => !c.start)?.trim ?? 0)
     if (stop - start > 16 && cross(start + 4, side * width) > 1) stormDrain(detail, s, start + 4, side)
-    drawSidewalk(b, s, side, { start, stop, edgeOf: cross, lawnAt })
+    drawSidewalk(b, s, side, { start, stop, edgeOf: cross, lawnAt, stations: places.stations })
   }
   drawBends(b, s, (px, pz) => network.closest(px, pz, null, true)?.edge ?? 100)
+  if (s.busMask) busMarkings(panels, s, cross)
   for (let j = 1; j < lanes; j++) {
     const offset = j * s.laneWidth - width
     const divider = !s.oneWay && j === Math.floor(lanes / 2)
-    const paintLength = divider ? 7 : 2.8
+    const lane = (s.oneWay || Math.sign(offset)) > 0 ? lanes - j - 1 : j - 1
+    const reserved = !divider && [1, 2].includes((s.busMask >> lane) & 3)
+    const paintLength = divider || reserved ? 7 : 2.8
     for (let t = Math.floor(s.start / 7) * 7 - s.start; t < length; t += 7) {
       if (
         t + paintLength < 0 ||
@@ -312,9 +318,9 @@ function street(s, network, b, asphalt, detail, random, sign, panels, lights, po
         Math.max(0, t),
         Math.min(length, t + paintLength),
         offset,
-        divider ? 0.18 : 0.145,
+        reserved ? 0.25 : divider ? 0.18 : 0.145,
         0.014,
-        roadPaint,
+        reserved ? 0xeab23b : roadPaint,
       )
       markSurface(b, 'paint', 1, t, t + paintLength)
     }
@@ -325,7 +331,7 @@ function street(s, network, b, asphalt, detail, random, sign, panels, lights, po
     sign(s, post.x, post.z, 2.39)
     sign(post.other, post.x, post.z, 2.88)
   }
-  for (const m of s.marks) paintControl(b, panels, sign, m)
+  for (const m of s.marks) paintControl(b, panels, m)
 }
 
 const balustrades = [0x5f6a6e, 0xd9d4c8, 0x8fa3a8, 0x3c4246, 0xc9b79c]
@@ -384,16 +390,20 @@ function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt,
   const { solid, windows, glass } = batches
   const { at, w } = wall
   const batch = style === 'glass' ? glass : windows
-  let bays = Math.max(1, Math.round(w / 3))
-  if (entrance && !sign && bays % 2 === 0) bays += w / 3 > bays ? 1 : -1
+  const bays = Math.max(1, Math.round(w / 3))
+  const groundCount = entrance && bays % 2 === 0 ? bays + (w / 3 > bays ? 1 : -1) : bays
   const shownWindow = (centre) => (_, from, to, i) =>
     spreadFacade(batch, style, { from: from + centre.w / 2, to: to + centre.w / 2, y: 0, top: storey, bays: 1, rows: 1, start: 0, shift: shift + i, tone }, (t, y) => centre.at(t, y, 0.02))
   const shopFront = (part, renters) =>
     shopWindows(batches, part, random, renters, avenue ? null : (from, to, i) => shownWindow(part)(null, from, to, i))
   const upper = (from, to, start, rows, y, top, count, first = 0) =>
     spreadFacade(batch, style, { from, to, y, top, bays: count, rows, start, shift: shift + first, tone }, at)
+  if (sign && !civic && tenants.length && sign.kind < 6 && mustShareFront(tenants, w)) {
+    tenants = [{ t: 0, sign }, ...tenants]
+    sign = null
+  }
   if (sign || shopping || civic) {
-    solid.face(at(w, 0), at(0, 0), at(0, storey), at(w, storey), tone)
+    solid.face(at(w, 0, -0.04), at(0, 0, -0.04), at(0, storey, -0.04), at(w, storey, -0.04), tone)
     if (sign || civic) {
       const front = civic
         ? civicFront(batches, wall, { civic, look: { style, tone, trim }, edge, h, seed, signs: batches.signs })
@@ -420,7 +430,7 @@ function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt,
       storey,
       shift,
       seed,
-      bays: groundBays(bays, { door: entrance ? (bays - 1) / 2 : null, garage, side: seed % 2 < 1 ? 1 : -1 }),
+      bays: groundBays(groundCount, { door: entrance ? (groundCount - 1) / 2 : null, garage, side: seed % 2 < 1 ? 1 : -1 }),
       shownBy: (_, from, to, i) => upper(from + w / 2, to + w / 2, 0, 1, 0, storey, 1, i),
     })
     if (entrance) drawEntrance(batches, entrance)
@@ -443,10 +453,14 @@ function terraces(batches, wall, options, random) {
     const lot = section(wall, k * size, size)
     const owner = k === (count - 1) / 2
     const middle = (k + 0.5) * size - w / 2
-    const renter = owner && options.sign ? null : tenants.find(({ t }) => Math.abs(t - middle) <= size / 2)
-    const look = owner ? options : { ...options, ...characterOf({ x, z }, options.floors, random), entrance: null, sign: null }
-    const trading = renter && { entrance: { ...lot, edge: options.edge, wide: size, seed: renter.sign.seed, building: options.house }, sign: renter.sign }
-    streetWall(batches, lot, { ...look, ...trading, tenants: [], shopping: false, shift: options.shift + k * 7, seed: options.seed + k * 3.71 }, random)
+    const renters = tenantsOfLot(tenants, middle, size)
+    const [renter] = owner && options.sign ? [] : renters
+    const shared = renters.length > (renter ? 1 : 0)
+    const look = owner
+      ? { ...options, entrance: options.entrance && { ...options.entrance, wide: size } }
+      : { ...options, ...characterOf({ x, z }, options.floors, random), entrance: null, sign: null }
+    const trading = shared ? { tenants: renters, shopping: true } : renter && { entrance: { ...lot, edge: options.edge, wide: size, seed: renter.sign.seed, building: options.house }, sign: renter.sign }
+    streetWall(batches, lot, { ...look, tenants: [], shopping: false, ...trading, shift: options.shift + k * 7, seed: options.seed + k * 3.71 }, random)
     if (k) batches.solid.face(at(k * size + 0.06, 0, 0.1), at(k * size - 0.06, 0, 0.1), at(k * size - 0.06, options.h + 0.3, 0.1), at(k * size + 0.06, options.h + 0.3, 0.1), 0xb5aea1)
   }
 }
@@ -466,16 +480,16 @@ function building(house, entrance, network, batches, random, sign, tenants) {
   const lookSeed = Math.abs(pos[0].x * 0.317 + pos[0].y * 0.131) % 1
   const civic = finish ? null : house.civic
   const temple = isTemple(civic)
-  const character = { ...characterOf({ x: pos[0].x, z: pos[0].y }, floors, random), ...(civic && !temple ? civicLook(civic, lookSeed) : null) }
+  const character = { ...characterOf({ x: pos[0].x, z: pos[0].y }, floors, random), ...house.look, ...(civic && !temple ? civicLook(civic, lookSeed) : null) }
   const { style, tone } = character
   const h = finish?.floors ? floors * 3.2 : Math.max(character.historic && floors === 1 ? 4.3 : 3.3, temple ? 5.4 : 0, height || floors * 3.3)
   const faces = T.ShapeUtils.triangulateShape(pos, [])
   const roof = pos.map((p) => [p.x, h, p.y])
-  const tower = Math.floor(random() * 60)
+  const tower = house.look?.shift ?? Math.floor(random() * 60)
   for (const [a, c, d] of faces) b.face(roof[a], roof[d], roof[c], null, finish?.roof ?? roofTone ?? 0xbcb6ae)
   if (finish) rooftop(batches, pos, h, finish)
   else if (floors >= 5 && area > 130) machineRoom(b, faces, roof, h)
-  else if (floors <= 3 && !sign && !character.historic) pitchedRoof(windows, pos, h, { area, seed: tower + (random() * 1), dark: character.slate })
+  else if (floors <= 3 && !sign && !entrance?.showroom && !character.historic) pitchedRoof(windows, pos, h, { area, seed: tower + (random() * 1), dark: character.slate })
   const shopStorey = 3.32
   const walls = streetWalls(pos, network)
   const rented = rentWalls(walls, tenants)
@@ -508,6 +522,11 @@ function building(house, entrance, network, batches, random, sign, tenants) {
     }
     const at = (t, y, out = 0) => [a.x + dx * t + dz * out, y, a.y + dz * t - dx * out]
     const wall = { x, z, dx: dz, dz: -dx, w, width: w, yaw: Math.atan2(dz, dx), at }
+    if (front && entrance.showroom) {
+      spreadFacade(glass, 'glass', { from: 0, to: w, y: 0, top: h, bays: Math.ceil(w / 4), rows: floors, start: 0, shift: tower, tone: 0x8fa9b6 }, at)
+      drawShowroom(batches, wall, entrance.showroom)
+      continue
+    }
     const { near } = walls[i]
     const seed = tower + i * 3 + ((Math.abs(x * 3.17 + z * 1.31) % 1) + 1) / 2
     const official = i === civicIndex ? civic : null
@@ -521,7 +540,7 @@ function building(house, entrance, network, batches, random, sign, tenants) {
     const named = front && !official ? sign : null
     const renters = rented.get(i)?.filter((tenant) => tenant.sign !== named) ?? []
     const avenue = near.edge < 10 && w > 6 && floors >= 2 && near.s.lanes >= 3
-    const shopping = (avenue && !house.institution && !['school', 'hospital', 'church', 'police', 'fire', 'theatre'].includes(civic?.[1])) || renters.length > 0
+    const shopping = (avenue && !house.institution && !['school', 'hospital', 'clinic', 'church', 'police', 'fire', 'theatre'].includes(civic?.[1])) || renters.length > 0
     const storey = (named && !isHouseShop(entrance, named)) || shopping || official ? Math.min(shopStorey, h) : h / floors
     const floorAt = (floor) => storey + ((floor - 1) * (h - storey)) / Math.max(1, floors - 1)
     const options = { ...character, floors, storey, floorAt, h, shift: tower + i * 3, seed, entrance: front ? entrance : null, sign: named, shopping, avenue, civic: official, edge: near.edge, tenants: renters, house }
@@ -572,6 +591,20 @@ function fence({ solid, detail }, piece) {
     return
   }
   const style = piece.fence
+  if (style === 'pedestrian') {
+    const post = (t, y) => [ax + dx * t, pavement + y, az + dz * t]
+    const panels = Math.round(length / 1.75)
+    for (const y of [0.12, 0.84]) along(solid, 0, length, y, 0.05, 0.05, piece.tone)
+    for (let i = 0; i <= panels; i++) {
+      const t = length * i / panels
+      solid.block(ax + dx * t, pavement, az + dz * t, 0.08, 0.96, 0.08, piece.tone, yaw)
+      if (i === panels) break
+      const end = length * (i + 1) / panels
+      for (const [a, b] of [[t, end], [end, t]])
+        detail.face(post(a, 0.13), post(a, 0.18), post(b, 0.88), post(b, 0.83), piece.tone)
+    }
+    return
+  }
   if (style === 'wall' || style === 'divider') {
     const h = style === 'wall' ? 1.85 : 1.65
     along(solid, 0, length, 0, h, 0.2, piece.tone)
@@ -642,11 +675,6 @@ function parapet(batch, { path: [[ax, az], [bx, bz]] }) {
   batch.block((ax + bx) / 2, 0.85, (az + bz) / 2, 0.46, 0.1, length + 0.06, 0xe4d3b5, yaw)
 }
 
-function dressed(place, seed = Math.abs(place.x * 0.731 + place.z * 0.417) % 1) {
-  const sign = { name: place.name, kind: place.kind, seed, place }
-  return { ...sign, colors: storefrontStyle(sign) }
-}
-
 export function city(scene, data, network, places, detail) {
   const shops = storefronts(scene, network)
   const cells = new Map(),
@@ -677,22 +705,28 @@ export function city(scene, data, network, places, detail) {
   })
   const facades = { value: facadeTexture() }
   const symbols = signTexture()
+  const lighting = streetLighting()
   const materials = [
     material(null),
     material(null),
     material(null),
     material(null),
     new T.MeshLambertMaterial({ map: signs.map, emissiveMap: signs.map, emissive: 0x3a3a3a, alphaTest: 0.4, side: T.FrontSide }),
-    applySurface(new T.MeshLambertMaterial({ map: symbols, emissiveMap: symbols, emissive: 0x3a3a3a, alphaTest: 0.45, side: T.DoubleSide }), signFace),
+    applySurface(new T.MeshLambertMaterial({ map: symbols, emissiveMap: symbols, emissive: 0x3a3a3a, alphaTest: 0.45, side: T.DoubleSide }), signFace(lighting)),
     new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
     pool,
   ]
-  applySurface(materials[0], groundSurface('mixed'))
-  applySurface(materials[1], groundSurface('asphalt'))
+  const drawArt = wallArt()
+  applySurface(materials[0], groundSurface('mixed', lighting))
+  applySurface(materials[1], groundSurface('asphalt', lighting))
   for (const index of [2, 3]) {
+    materials[index].side = T.FrontSide
+    materials[index].shadowSide = T.DoubleSide
     applySurface(materials[index], glazedSurface(facades, index === 3 ? 0.42 : 0.22))
   }
   const interior = applySurface(material(vitrineTexture()), vitrineSurface)
+  interior.polygonOffset = true
+  interior.polygonOffsetUnits = -2
   interior.emissiveMap = interior.map
   materials.push(interior, material(null), foliageMaterial())
   function addStopSigns(group, stops) {
@@ -714,10 +748,14 @@ export function city(scene, data, network, places, detail) {
     solid.season=season
     solid.foliage = batches[9].foliage = batches[10]
     const { streets, green, blocks, land: tiles } = cells.get(k)
-    for (const [a, b, c, d, color] of tiles) solid.face(a, b, c, d, color, 1, 1, a[1] === c[1])
+    for (const [a, b, c, d, color, flow] of tiles) {
+      solid.face(a, b, c, d, color, 1, 1, a[1] === c[1])
+      if (flow) solid.uv.splice(-8, 8, -3, flow[0], -3, flow[1], -2, flow[1], -2, flow[0])
+    }
+    const lamps = []
     const sign = signs.place.bind(null, batches[4])
     for (const s of streets)
-      street(s, network, solid, road, batches[9], random, sign, batches[5], batches[6], batches[7], places)
+      street(s, network, solid, road, batches[9], random, sign, batches[5], batches[6], lamps, places)
     const layers = {
       solid,
       detail: batches[9],
@@ -748,6 +786,8 @@ export function city(scene, data, network, places, detail) {
       land(park, solid, 0.11, meadow(places.vegetation(x, z)))
     }
     const group = new T.Group()
+    drawArt(group, places.fences(k), Batch, k)
+    group.userData.lamps = lamps
     addStopSigns(group, streets.flatMap((s) => s.stops ?? []))
     const signage = layers.signs.mesh()
     if (signage) group.add(signage)
@@ -756,17 +796,18 @@ export function city(scene, data, network, places, detail) {
       const mesh = batch.mesh(materials[i])
       mesh.castShadow = (i !== 1 && i < 6) || i === 10
       mesh.userData.detail = i === 9
+      mesh.userData.outline = i > 0 && i < 4
       group.add(mesh)
     })
     active.set(k, group)
     scene.add(group)
   }
   places.channel.draw({
-    face(a, b, c, d, color) {
+    face(a, b, c, d, color, w, h, flat, flow) {
       const x = (a[0] + c[0]) / 2,
         z = (a[2] + c[2]) / 2
       if (x < -3150 || x > 2640 || z < -2080 || z > 3370) return
-      add(x, z, 'land', [a, b, c, d, color])
+      add(x, z, 'land', [a, b, c, d, color, flow])
     },
   })
   function unload(k,group){
@@ -780,7 +821,7 @@ export function city(scene, data, network, places, detail) {
       active.delete(k)
   }
   let last,season
-  return ({ x, z }, weather) => {
+  function update({ x, z }, weather) {
     if(season!==weather.currentSeason){
       season=weather.currentSeason
       last=undefined
@@ -788,6 +829,7 @@ export function city(scene, data, network, places, detail) {
     }
     const { dark, wet } = weather
     shops.update({ x, z }, dark)
+    lighting.uniforms.night.value = dark
     pool.visible = dark > 0.05
     pool.opacity = 0.75 * dark
     wetness.value = wet
@@ -811,9 +853,20 @@ export function city(scene, data, network, places, detail) {
         if (cells.has(k) && !active.has(k)) generate(k)
       }
     for (const [k, group] of active) {
-      const near = surrounding.has(k)
-      for (const mesh of group.children) if (mesh.userData.detail) mesh.visible = near
+      group.userData.near = surrounding.has(k)
+      for (const mesh of group.children) if (mesh.userData.detail) mesh.visible = group.userData.near
       if(!visible.has(k))unload(k,group)
     }
+    lighting.refresh(x, z, active.values())
   }
+  function sketched(render) {
+    const hidden = []
+    for (const group of active.values())
+      for (const mesh of group.children)
+        if (mesh.visible && (mesh.userData.detail || !(group.userData.near || mesh.userData.outline))) hidden.push(mesh)
+    for (const mesh of hidden) mesh.visible = false
+    render()
+    for (const mesh of hidden) mesh.visible = true
+  }
+  return Object.assign(update, { sketched, facades })
 }

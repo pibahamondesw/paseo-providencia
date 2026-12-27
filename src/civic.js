@@ -151,10 +151,16 @@ function medicalCross({ kit }, t, y, out, tone) {
 function hospitalFront(scene) {
   const { name, w, h, kind, seed } = scene
   const wide = Math.min(w, kind === 'hospital' ? 12 : 8)
-  const accent = [0x1c78b4, 0x138a7d, 0x20508f, 0x5b9a3c][Math.floor(seed * 41) % 4]
+  const redSalud = /redsalud/i.test(name)
+  const accent = redSalud ? 0x006d82 : [0x1c78b4, 0x138a7d, 0x20508f, 0x5b9a3c][Math.floor(seed * 41) % 4]
   doors(scene, { half: 1.4, frame: 0xd9dee0, room: 'pharmacy' })
   const reach = canopy(scene, { wide, tone: 0xf3f4f2, thick: 0.62, y: 2.85 })
-  board(scene, kind === 'hospital' ? 'URGENCIA' : name, { y: 2.9, out: reach + 0.01, high: 0.52, back: kind === 'hospital' ? 0xc4161c : accent, limit: wide / 2 - 0.1 })
+  if (redSalud) {
+    board(scene, 'RedSalud', { y: 2.9, out: reach + 0.02, high: 0.53, back: accent, limit: wide / 2 - 0.6 })
+    nameband(scene, 'Centro Médico y Dental', { y: 3.63, high: 0.42, ink: accent })
+    scene.kit.block(-wide / 2 + 0.32, reach + 0.03, 3, 0.42, 0.15, 0.04, 0x54cec4)
+    scene.kit.block(-wide / 2 + 0.32, reach + 0.04, 2.865, 0.15, 0.42, 0.04, 0x54cec4)
+  } else board(scene, kind === 'hospital' ? 'URGENCIA' : name, { y: 2.9, out: reach + 0.01, high: 0.52, back: kind === 'hospital' ? 0xc4161c : accent, limit: wide / 2 - 0.1 })
   medicalCross(scene, wide / 2 + (w - wide > 3 ? 1 : -0.8), h > 5 ? 3.7 : 1.4, 0.1, accent)
   if (h > 5.4 && kind === 'hospital') nameband(scene, name, { y: 3.6, high: 0.6, ink: accent, limit: Math.min(wide / 2 - 1.5, 7) })
   return wide
@@ -215,6 +221,14 @@ function theatreFront(scene) {
   kit.block(0, reach / 2, 2.95, wide, 0.26, reach, 0x17181a)
   kit.block(0, reach - 0.06, 3.2, wide, 0.86, 0.12, 0x17181a)
   for (let t = -wide / 2 + 0.9; t < wide / 2 - 0.6; t += 1.5) kit.block(t, reach / 2, 2.92, 0.16, 0.03, 0.16, 0xffe2a8, kit.lights)
+  if (/san\s*ginés/i.test(name)) {
+    board(scene, name.toUpperCase(), { y: 3.23, out: reach + 0.03, high: 0.78, back: 0x19181c, limit: wide / 2 - 0.12 })
+    for (const side of [-1, 1]) {
+      kit.block(side * (wide / 2 - 0.18), 0.15, 0, 0.32, 2.95, 0.3, 0x8e2727)
+      for (let i = 0; i < 8; i++) kit.block(side * (wide / 2 - 0.18), 0.32, 0.5 + i * 0.3, 0.07, 0.07, 0.06, 0xffdd90, kit.lights)
+    }
+    return wide
+  }
   const count = Math.max(2, Math.floor(wide / 3))
   for (let i = 0; i < count; i++) {
     const back = showColors[(i + Math.floor(seed * 31)) % showColors.length]
