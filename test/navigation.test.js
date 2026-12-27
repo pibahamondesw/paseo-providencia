@@ -244,3 +244,12 @@ test('La guía anticipa cada giro y anuncia la proximidad y la llegada una sola 
   trip.offRoute = false
   assert.match(guide(trip), /acercas a Otro lugar/)
 })
+
+test('El GPS no usa el pasaje sin salida de Génova para dar la vuelta', () => {
+  for (const [x, z, yaw] of [[20.5, 395, -0.29], [22, 392, 2.85], [-24, 236, -0.31], [-29, 239, 2.84]])
+    for (let stage = 0; stage < 16; stage++) {
+      const gps = navigation(network, rules, { x, z, yaw, speed: 6 }, () => {}, stage)
+      const genova = gps.trip.route.filter((p) => p.arms?.every((arm) => arm.s.name === 'Génova'))
+      assert.equal(genova.length, 0, gps.trip.target.name)
+    }
+})

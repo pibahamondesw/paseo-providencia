@@ -20,6 +20,10 @@ import { landscape } from './sky.js'
 import { hud, controls } from './hud.js'
 import { climate } from './climate.js'
 import { rainfall } from './rain.js'
+import { steadyShadowFilter } from './shadows.js'
+import { wetStreets } from './reflection.js'
+import { droplets } from './droplets.js'
+import { splashes } from './splashes.js'
 import { dispatch, equip } from './services.js'
 import { serviceGarage } from './service-car.js'
 import { doorOpening } from './boarding.js'
@@ -306,6 +310,9 @@ async function start() {
     alpha: false,
     powerPreference: 'high-performance',
   })
+  renderer.toneMapping = T.NeutralToneMapping
+  renderer.toneMappingExposure = 0.95
+  steadyShadowFilter()
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene()
@@ -319,8 +326,11 @@ async function start() {
   const showLandmarks = landmarks(scene, detail.art, network)
   namePlates(scene, places, elevation)
   stationSigns(scene, places.stations, elevation)
-  metroEntrances(scene, places)
+  const openStairwells = metroEntrances(scene, places)
   const pour = rainfall(scene)
+  const reflectStreet = wetStreets(scene)
+  const beadWater = droplets()
+  const splash = splashes(scene)
   const animate = neighborhood(scene, world)
   const markSkids = skidmarks(scene)
   function resize() {
@@ -472,6 +482,7 @@ async function start() {
     garage.showOnly(showing)
     load(car, weather)
     light(car, weather)
+    openStairwells(car)
     showLandmarks(car, weather, world.time)
     camera.fov = pose.fov
     camera.near = view === 1 ? 0.055 : 0.22
@@ -503,7 +514,10 @@ async function start() {
     directScene(elapsed)
     animate(car, gps.trip, view === 0 ? camera.position : null, collection, view === 1)
     pour(camera, weather, elapsed)
+    splash(camera, weather, elapsed)
+    beadWater(duty ? garage.get(car.service).shell : vehicle.shell, car, weather, elapsed)
     reflect(renderer, car, view === 1 && !back, now)
+    reflectStreet(renderer, camera, car, weather.wet)
     renderer.render(scene, camera)
     drawHud(car, view, back, now, world, session.state, gps.trip, weather, duty?.desk)
     if (duty && duty.desk.completed > (duty.counted ?? 0)) {

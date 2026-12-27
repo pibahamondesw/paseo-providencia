@@ -2,10 +2,14 @@ import { cityBus } from './bus.js'
 import { elevation, slope, pavement } from './terrain.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { distance, phase, pedestrianPhase, point } from './rules.js'
+import { distance, point } from './rules.js'
 import { clamp, lerp, key, tile } from './drive.js'
-import { signalHeads } from './signs.js'
+import { haloMaterial, roadBeamMaterial } from './glow.js'
+import { trafficSignals } from './signals.js'
 import { fleet, lampBits, paintOf } from './fleet.js'
+import { motorcycles } from './motorcycles.js'
+import { doorOpening } from './people.js'
+import { alloy } from './doors.js'
 import { figures } from './figures.js'
 import { dutyScenes } from './scenes.js'
 import { boardingPoses, passengerSeed } from './boarding.js'
@@ -13,10 +17,11 @@ import { forecourtScenes } from './forecourt.js'
 
 const ink = 0x242738,
   chrome = 0xc6cbd1,
-  cream = 0xfff7e3
+  cream = 0xfff7e3,
+  iron = 0x2f3438
 function fadeMaterial(mat) {
   const soften = mat.userData.soften
-  mat.customProgramCacheKey = () => 'faded' + !!soften
+  mat.customProgramCacheKey = () => 'faded' + (mat.userData.softenName ?? !!soften)
   mat.onBeforeCompile = (shader) => {
     soften?.(shader)
     shader.vertexShader =
@@ -121,7 +126,6 @@ export function neighborhood(scene, traffic) {
   const tire = batch(new T.CylinderGeometry(0.5, 0.5, 1, 16).rotateZ(Math.PI / 2), 1536)
   const ring = batch(new T.TorusGeometry(0.333, 0.023, 5, 24).rotateY(Math.PI / 2), 128)
   const bead = batch(new T.IcosahedronGeometry(0.5, 0), 1500)
-  const bulb = batch(new T.CircleGeometry(0.5, 24), 1024, bright)
   const shade = batch(
     new T.CircleGeometry(0.5, 16).rotateX(-Math.PI / 2),
     512,
@@ -134,16 +138,10 @@ export function neighborhood(scene, traffic) {
     320,
     vapor({ opacity: 0.95, emissive: 0xff7a1c, emissiveIntensity: 0.55 }),
   )
-  const beam = batch(
-    new T.CircleGeometry(0.5, 20).rotateX(-Math.PI / 2),
-    160,
-    new T.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0.13,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    }),
-  )
+  const parasol = batch(new T.ConeGeometry(0.5, 1, 8), 96)
+  const halo = batch(new T.PlaneGeometry(), 768, haloMaterial())
+  const roadBeam = batch(new T.PlaneGeometry().rotateX(-Math.PI / 2), 160, roadBeamMaterial())
+  const drawSignals = trafficSignals(scene, { batch, root, halo })
   function place(p, yaw, scale = 1, lift = 0, lean = 0) {
     root.position.set(p.x, lift + elevation(p.x, p.z), p.z)
     root.scale.setScalar(scale)
@@ -169,13 +167,35 @@ export function neighborhood(scene, traffic) {
     )
   }
   const cars = fleet(scene)
-  const lamps = { head: 0xfff9d1, tail: 0xb62229 }
   const busParts = { place, box, soft, tire, glow, shade, indicating }
   function indicating(a, side) {
     return (a.signal === side || a.signal === 2) && (traffic.time - (a.signalSince ?? 0)) % 0.8 < 0.42
   }
+  function wheelSpray({ speed = 0, seed = 0 }, half, tail) {
+    const strength = (traffic.weather?.wet ?? 0) * clamp((Math.abs(speed) - 5) / 12, 0, 1)
+    if (strength < 0.08) return
+    for (const side of [-1, 1])
+      for (let i = 0; i < 3; i++) {
+        const age = (traffic.time * 2.6 + i / 3 + seed * 0.37 + side * 0.21) % 1
+        const size = (0.16 + age * 0.62) * strength
+        puff(0xcfd8de, side * (half - 0.12 + age * 0.12), 0.16 + age * 0.34, tail - 0.5 + age * Math.abs(speed) * 0.13, size, size * 0.6, size * 1.3)
+      }
+  }
+  function vehicleGlow(dark, { half, nose, tail, height, brake }, near) {
+    const strength = clamp((dark - 0.3) / 0.5, 0, 1)
+    if (near) roadBeam(tint.setHex(0xffeccb).multiplyScalar(strength).getHex(), 0, 0.17, nose - 7.6, half * 7, 1, 15)
+    for (const side of [-1, 1]) {
+      halo(0xfff0d2, side * half * 0.74, height, nose - 0.08, 0.35 + 0.75 * strength, 0.35 + 0.75 * strength, 1, 0, Math.PI)
+      halo(0xff1d10, side * half * 0.8, height + 0.08, tail + 0.08, (brake ? 0.75 : 0.4) * (0.5 + 0.5 * strength), (brake ? 0.6 : 0.3) * (0.5 + 0.5 * strength), 1)
+    }
+  }
   function auto(a, near) {
-    if (a.bus) return cityBus(a, busParts)
+    if (a.bus) {
+      cityBus(a, busParts)
+      const dark = traffic.weather?.dark ?? 0
+      if (dark > 0.3) vehicleGlow(dark, { half: 1.2, nose: -6, tail: 6, height: 0.8, brake: a.brake }, near)
+      return
+    }
     place(a, a.yaw)
     const dark = traffic.weather?.dark ?? 0
     const flashing = traffic.time < (a.hornUntil ?? 0)
@@ -236,14 +256,8 @@ export function neighborhood(scene, traffic) {
           0.11,
           0.26,
         )
-    const tailX = half * 0.8
-    if(near&&dark>.25&&traffic.weather?.wet>.35&&!a.parked){
-      for(const side of [-1,1]){
-        beam(0xff301e,side*tailX,.055,tail+1,.48,1,a.brake?3.9:2)
-        beam(0xffe1a9,side*half*.7,.056,nose-1.6,.54,1,3.8)
-      }
-    }
-    if (dark > 0.3 && near && !a.parked) beam(0xffe2b0, 0, 0.06, nose - 5.6, 3.6 * dark, 1, 10)
+    if (near && !a.parked) wheelSpray(a, half, tail)
+    if (lit) vehicleGlow(dark, { half, nose, tail, height: spec.height * 0.44, brake: a.brake }, near)
   }
   const cone=batch(new T.CylinderGeometry(.055,.2,.56,10),192)
   function roadworks(a){
@@ -262,47 +276,19 @@ export function neighborhood(scene, traffic) {
       cone(cream,0,.42,0,1.1,.16,1.1)
     }
   }
+  const drawMotorcycle = motorcycles({ box, soft, orb, rod, tire, glow })
+  const riderJackets = [0x23262d, 0x3d4654, 0x5d2a28, 0x4d5548, 0xd5d3cc]
   const courierBoxes = [0xff6b1a, 0x23b26d, 0xe8384f, 0xffc21c, 0x7a3fd1]
   function motorcycle(a, level) {
-    const near = level > 0
-    const color = [0xe34131, 0x1e90ba, 0xffb71c, 0xe5ecee][Math.floor(a.seed) % 4]
     place(a, a.yaw, 1, Math.abs(Math.sin(a.fall || 0)) * 0.38 + (a.curbside ? pavement : 0), a.fall ?? a.lean)
-    shade(0x14182d, 0, 0.05, 0, 0.86, 1, 2.5)
-    for (const z of [-0.71, 0.71]) {
-      tire(ink, 0, 0.315, z, 0.178, 0.63, 0.63)
-      tire(chrome, 0, 0.315, z, 0.19, 0.42, 0.42)
-      tire(0x384155, 0, 0.315, z, 0.2, 0.3, 0.3)
-      soft(color, 0, 0.636, z, 0.21, 0.08, 0.44)
-    }
-    soft(ink, 0, 0.51, 0.02, 0.46, 0.43, 0.83)
-    soft(color, 0, 0.78, -0.29, 0.51, 0.38, 0.66, 0.17)
-    soft(color, 0, 0.76, 0.51, 0.42, 0.19, 0.83, -0.15)
-    soft(ink, 0, 0.882, 0.206, 0.416, 0.126, 0.76)
-    soft(ink, 0, 1.01, -0.624, 0.46, 0.4, 0.25, 0.35)
-    glow(0xfff5cd, 0, 1, -0.766, 0.31, 0.16, 0.04)
-    glow(a.brake ? 0xff3022 : 0xd82429, 0, 0.83, 0.94, 0.36, 0.105, 0.064)
-    box(cream, 0, 0.635, 0.95, 0.22, 0.13, 0.02, 0.25)
-    for (const side of [-1, 1]) {
-      if (indicating(a, side)) {
-        glow(0xff9d1c, side * 0.21, 1, -0.78, 0.1, 0.08, 0.08)
-        glow(0xff9d1c, side * 0.21, 0.83, 0.96, 0.1, 0.08, 0.08)
-      }
-      const x = 0.25 * side
-      box(0x171925, x, 0.378, -0.012, 0.15, 0.134, 0.286)
-      if (near) {
-        rod(chrome, side * 0.1, 0.31, -0.71, side * 0.14, 1.08, -0.49, 0.054)
-        rod(chrome, x, 1.1, -0.59, side * 0.395, 1.26, -0.61, 0.022)
-        soft(ink, side * 0.395, 1.26, -0.61, 0.154, 0.098, 0.066)
-        rod(chrome, x, 0.37, 0.22, x, 0.481, 0.86, 0.103)
-        rod(ink, side * 0.13, 0.31, 0.71, side * 0.13, 0.38, 0.1, 0.087)
-      }
-    }
+    shade(0x14182d, 0, 0.05, 0, 0.7, 1, 2.3)
+    drawMotorcycle(a, { near: level > 0, braking: a.brake, indicating: (side) => indicating(a, side) })
     if (a.delivery) {
       const tone = courierBoxes[Math.floor(a.seed * 3.7) % courierBoxes.length]
       soft(tone, 0, 1.3, 0.5, 0.5, 0.46, 0.44)
       box(cream, 0, 1.3, 0.73, 0.3, 0.12, 0.01)
     }
-    people.person({ moto: true, seed: a.seed, top: a.delivery ? 0x23262d : color, activity: null }, 0, level, traffic.time)
+    people.person({ moto: true, seed: a.seed, top: a.delivery ? 0x23262d : riderJackets[Math.floor(a.seed * 2.3) % riderJackets.length], activity: null }, 0, level, traffic.time)
   }
   function scooter(a, level) {
     place(a, a.yaw, 1, 0, a.lean ?? 0)
@@ -346,10 +332,18 @@ export function neighborhood(scene, traffic) {
       box(cream, x, y - 0.326, front + side * 0.006, 0.022, 0.08, 0.016, 0, 0, -0.5)
     }
   }
-  function openDoor(door) {
+  function swingDoor(door, opening) {
+    const angle = 1.35 * opening * opening * (3 - 2 * opening)
+    const across = Math.cos(angle),
+      out = Math.sin(angle)
+    const { tone, glass, out: face } = door.look
     place(door, door.yaw, 1, pavement)
-    box(0x14161b, 0, 1.15, -0.25, 1.05, 2.15, 0.02)
-    box(0x5c3a28, 0.54, 1.15, -0.62, 0.05, 2.15, 0.8)
+    box(0x14161b, 0, 1.1, -face - 0.02, 1, 2.2, 0.02)
+    const leaf = (color, at, y, wide, high, thick) =>
+      box(color, 0.5 - across * at, y, -face - 0.055 - out * at, wide, high, thick, 0, angle)
+    leaf(tone, 0.5, 1.1, 1, 2.2, 0.045)
+    if (glass) leaf(0x6f8791, 0.5, 1.1, 0.88, 2.06, 0.052)
+    leaf(chrome, 0.92, 1.05, 0.03, 0.2, 0.11)
   }
   const people = figures(scene, batch, {
     root,
@@ -451,14 +445,22 @@ export function neighborhood(scene, traffic) {
       }
     },
     table(tone) {
-      box(0x39464c, 0, 0.37, 0, 0.06, 0.72, 0.06)
-      soft(0xe9dcc2, 0, 0.74, 0, 0.72, 0.06, 0.72)
-      orb(0xffffff, 0.14, 0.81, 0.08, 0.1)
+      const canvasTone = [0xf0ebe0, 0x8c2f2a, 0x2d5145, 0xd9a13a][Math.floor(tone * 1.9) % 4]
+      rod(iron, 0, 0.02, 0, 0, 0.73, 0, 0.05)
+      box(iron, 0, 0.02, 0, 0.42, 0.03, 0.42)
+      soft(0x8a5a36, 0, 0.74, 0, 0.68, 0.04, 0.68)
+      orb(0xffffff, 0.14, 0.79, 0.08, 0.08)
+      if (tone % 1 < 0.6) {
+        rod(0xb9b4a8, 0, 0.75, 0, 0, 2.3, 0, 0.04)
+        parasol(canvasTone, 0, 2.28, 0, 1.9, 0.42, 1.9)
+      }
       for (const side of [-1, 1]) {
-        const color = tone < 5 ? 0xc95b40 : 0x2a7b70
-        box(color, side * 0.68, 0.44, 0, 0.38, 0.05, 0.38)
-        box(color, side * 0.87, 0.67, 0, 0.04, 0.44, 0.38)
-        for (const z of [-0.15, 0.15]) box(ink, side * 0.68, 0.21, z, 0.34, 0.42, 0.035)
+        soft(0x9a6a42, side * 0.66, 0.45, 0, 0.38, 0.035, 0.38)
+        soft(0x9a6a42, side * 0.84, 0.72, 0, 0.03, 0.2, 0.36, 0, 0, side * -0.12)
+        for (const z of [-0.16, 0.16]) {
+          rod(iron, side * 0.5, 0, z, side * 0.52, 0.44, z, 0.022)
+          rod(iron, side * 0.83, 0, z, side * 0.85, 0.82, z, 0.022)
+        }
       }
     },
   }
@@ -581,44 +583,10 @@ export function neighborhood(scene, traffic) {
     orb(cream, x, y, 0, 0.244)
     orb(ink, x, y, 0, 0.26, 0.14, 0.25, time * 7)
   }
-  const icon=batch(new T.BoxGeometry(),4096,bright)
-  function walkLight(m,time){
-    const state=pedestrianPhase(m,time)
-    for(const p of m.pedestrians??[]){
-      root.position.set(p.x+m.dz*p.side*.38,elevation(p.x,p.z),p.z-m.dx*p.side*.38)
-      root.scale.setScalar(1)
-      root.rotation.set(0,-m.yaw-p.side*Math.PI/2,0)
-      root.updateMatrix()
-      for(const go of [false,true]){
-        const color=go?(state==='green'||state==='flashing'&&time%0.5<.26?0x00ff88:0x14352e):state==='red'?0xff271c:0x481d24
-        const h=go?2.28:2.71
-        bulb(color,0,h+.132,0,.082)
-        icon(color,0,h+.025,0,.068,.133,.012,0,0,go?-.17:0)
-        for(const side of [-1,1]){
-          icon(color,side*(go?.057:.026),h-.094,0,.043,.153,.012,0,0,side*(go?.68:.1))
-          icon(color,side*(go?.08:.059),h+.018,0,.032,.129,.012,0,0,side*(go?.9:.14))
-        }
-      }
-    }
-  }
   function ball(spot, height, spin) {
     place(spot, 0, 1, height)
     orb(cream, 0, 0, 0, 0.36)
     orb(0xe6441a, 0, 0, 0, 0.38, 0.17, 0.38, spin)
-  }
-  function lights(m, time) {
-    walkLight(m,time)
-    const state = phase(m, time)
-    for (const [x, h, t] of signalHeads(m)) {
-      const anchor = point(m, t - 0.238, x)
-      root.position.set(anchor.x, elevation(anchor.x, anchor.z), anchor.z)
-      root.scale.setScalar(1)
-      root.rotation.set(0, -m.yaw, 0)
-      root.updateMatrix()
-      bulb(state === 'red' ? 0xff251c : 0x541c26, 0, h + 0.45, 0, 0.362)
-      bulb(state === 'yellow' ? 0xffca19 : 0x554127, 0, h, 0, 0.362)
-      bulb(state === 'green' ? 0x00ff88 : 0x12392d, 0, h - 0.45, 0, 0.362)
-    }
   }
   const smoke = Array.from({ length: 9 }, () => {
     const cloud = new T.Mesh(
@@ -714,6 +682,10 @@ export function neighborhood(scene, traffic) {
     }
     visibility = 1
     drawDuty(trip, car, time)
+    if (!cabin && !collection && traffic.weather?.wet > 0.08) {
+      place(car, car.yaw, 1, car.lift)
+      wheelSpray(car, 0.85, 1.9)
+    }
     if (collection) {
       person({ ...collection, driver: true, uniform: 'driver', seed: 9 }, collection.step, 2)
     } else if (trip.delivering) {
@@ -812,7 +784,7 @@ export function neighborhood(scene, traffic) {
       }
     }
     visibility = 1
-    for (const m of traffic.controls) if (m.type === 'light') lights(m, time)
+    drawSignals(traffic.controls, car, time, traffic.weather?.dark ?? 0)
     for (const a of traffic.cars) {
       const d = distance(car, a)
       if (!visible(a, 150)) continue
@@ -831,14 +803,16 @@ export function neighborhood(scene, traffic) {
     for (const a of traffic.parked ?? []) if (visible(a, 150)) auto(a, distance(car, a) < 65)
     for (const p of traffic.people) {
       const d = distance(car, p)
-      if (p.hidden || !visible(p, 124)) continue
+      if (!visible(p, 124)) continue
+      const opening = d < 60 ? doorOpening(p) : 0
+      if (opening > 0) swingDoor(p.door, opening)
+      if (p.hidden) continue
       const step = p.exercising
         ? Math.sin(time * 3 + p.seed) * 0.9
         : p.idle
           ? 0
           : (p.stride ?? time * p.speed * 5 + p.seed)
       person(p, step, levelAt(d))
-      if (p.door && p.travelled < 1.2 && d < 60) openDoor(p.door)
       if (p.dog) dog(p, step)
       if (p.playsBall) ball(point(p, 0.5 + 0.12 * Math.sin(step * 0.5), 0.12), pavement + 0.18, step)
     }

@@ -76,6 +76,8 @@ function atPickup(car, goal) {
   )
 }
 
+const culDeSacDetour = 2500
+
 function directions(routes, target) {
   const best = new Map()
   const queue = []
@@ -92,7 +94,8 @@ function directions(routes, target) {
       if (prev.s.oneWay && prev.s.oneWay !== prev.sign) continue
       const dot = prev.dx * e.dx + prev.dz * e.dz
       if (dot < -0.75 && prev.to.out.length > 1) continue
-      offer(prev, prev.length + best.get(e).cost + (dot < 0.75 ? 12 : 0), e)
+      const turning = dot < -0.75 ? culDeSacDetour : dot < 0.75 ? 12 : 0
+      offer(prev, prev.length + best.get(e).cost + turning, e)
     }
   }
   return best

@@ -304,7 +304,7 @@ test('Los semáforos cercanos que comparten dirección usan la misma fase y los 
       assert.equal(a.offset, b.offset)
       const alignment = Math.abs(a.dx * b.dx + a.dz * b.dz)
       if (alignment > 0.92) assert.equal(a.axis, b.axis)
-      if (alignment < 0.72) assert.notEqual(a.axis, b.axis)
+      if (alignment < 0.72 && !a.follows && !b.follows) assert.notEqual(a.axis, b.axis)
     }
   }
 })

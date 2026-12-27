@@ -540,7 +540,7 @@ function advance(a, vehicles, walkers, controls, time, dt, byEdge,level) {
 }
 
 function neighbours(people) {
-  const reach = 3
+  const reach = 8
   const cellOf = (x, z) => Math.floor(x / reach) * 100003 + Math.floor(z / reach)
   const cells = Map.groupBy(people, (p) => cellOf(p.x, p.z))
   return ({ x, z }) => {
@@ -827,13 +827,13 @@ export function traffic(network, rules, playgrounds, car, places = null) {
     for (const prop of toppled) tumble(prop, dt)
     const walkers = [],
       pedestrians = []
-    const beside = neighbours(people.filter((p) => !p.hidden && distance(p, car) < 60))
+    const beside = neighbours(people.filter((p) => !p.hidden && distance(p, car) < 90))
     for (const p of people) {
       const d = distance(p, car)
       if (d > 175) continue
       if (p.mark) walkAcross(p, time, dt, vehicles)
       else
-        stroll(p, dt, { car, time, incidents, isBlocked: places?.isBlocked, peers: d < 60 ? beside(p) : [] })
+        stroll(p, dt, { car, time, incidents, isBlocked: places?.isBlocked, peers: d < 90 ? beside(p) : [], parked: police })
       if (p.crossing) walkers.push(p)
       else if (d < 12 && !p.hidden) pedestrians.push(p)
     }

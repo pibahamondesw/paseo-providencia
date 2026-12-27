@@ -16,6 +16,9 @@ body {
   overflow: hidden;
   user-select: none;
 }
+#scene {
+  background: #000;
+}
 #scene,
 .shade,
 #loading {
@@ -1026,7 +1029,13 @@ iframe {
   font-variant-numeric: tabular-nums;
 }
 #day,
-#back,
+#back {
+  justify-content: center;
+}
+#back {
+  gap: 8px;
+  margin: 12px auto 0;
+}
 #time {
   font-size: 42px;
   letter-spacing: -0.05em;
