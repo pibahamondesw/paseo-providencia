@@ -13,8 +13,8 @@ export const lamp = { head: 2, tail: 3, right: 4, left: 5, running: 6 }
 
 const heights = [0, 0.07, 0.17, 0.3, 0.44, 0.57, 0.68, 0.74, 0.83, 0.91, 0.965, 1]
 const profiles = {
-  side: [-0.075, -0.02, -0.012, -0.026, -0.016, -0.004, 0.006, 0, -0.014, -0.034, -0.06, -0.105],
-  nose: [-0.14, -0.045, 0, 0, -0.012, -0.028, -0.046, -0.06, -0.09, -0.135, -0.18, -0.25],
+  side: [-0.085, -0.024, -0.03, -0.052, -0.04, -0.014, 0.006, 0.012, -0.006, -0.03, -0.062, -0.115],
+  nose: [-0.12, -0.03, 0, 0.004, 0, -0.008, -0.018, -0.028, -0.052, -0.1, -0.16, -0.25],
   tail: [-0.12, -0.04, 0, 0, -0.018, -0.032, -0.034, -0.03, -0.034, -0.05, -0.07, -0.105],
 }
 const sample = (list, v) => {
@@ -60,15 +60,15 @@ function outline(spec, frame) {
   return { columns: [...nose, ...sides, ...tail], reach, firstSide: arcSteps, lastSide: arcSteps + sides.length - 1 }
 }
 
-function bodyShape(spec, frame) {
+export function bodyShape(spec, frame) {
   const { front, along, clear, belt, nose, wheel, axleFront, axleRear, doorRear } = frame
   const { columns, reach } = outline(spec, frame)
   const cowl = along(spec.cowl),
     tail = along(spec.tail),
     rear = -front
-  const deck = spec.pickup ? belt - 0.02 : spec.deck === 1 ? belt : belt * 1.035
+  const deck = spec.pickup ? belt - 0.02 : belt * (1 + (spec.rise ?? (spec.deck === 1 ? 0.055 : 0.05)))
   const topAt = (z) => {
-    if (z < cowl) return lerp(nose, belt, clamp((z - front) / (cowl - front), 0, 1) ** 0.85)
+    if (z < cowl) return lerp(nose, belt, clamp((z - front) / (cowl - front), 0, 1) ** 0.62)
     if (spec.pickup) return z > doorRear + 0.05 ? deck : belt + 0.01
     return lerp(belt, deck, clamp((z - cowl) / (Math.min(tail, rear - 0.2) - cowl), 0, 1))
   }
@@ -92,7 +92,7 @@ function bodyShape(spec, frame) {
     const inset = Math.abs(nz) * sample(end, v) + (1 - Math.abs(nz)) * sample(profiles.side, v)
     const arch = archAt(z)
     const y = Math.max(lerp(bottomAt(z), topAt(z), v), arch)
-    const flare = arch && y < arch + 0.09 ? 0.016 * (1 - (y - arch) / 0.09) : 0
+    const flare = arch && y < arch + 0.14 ? 0.034 * (1 - (y - arch) / 0.14) ** 0.7 : 0
     return [Math.max(0, x + Math.max(0.35, nx) * inset * (x > 0.02 ? 1 : 0) + flare), y, z + nz * inset]
   }
   const columnFor = (z) => {
@@ -176,7 +176,7 @@ function shell(s, spec, frame, livery, shape) {
     rimRear = pointAt(columns.length - 1, 1)[2]
   const lid = columns.map((_, i) => {
     const [x, y, z] = pointAt(i, 1)
-    return spans.map((u) => [u * x, y + crown(u, z) * clamp((z - rimFront) / 0.4, 0, 1) * clamp((rimRear - z) / 0.4, 0, 1), z])
+    return spans.map((u) => [u * x, y + crown(u, z) * clamp((z - rimFront) / 0.75, 0, 1) * clamp((rimRear - z) / 0.4, 0, 1), z])
   })
   s.grid(
     lid,
@@ -190,7 +190,7 @@ function shell(s, spec, frame, livery, shape) {
   s.box(0, lerp(frame.clear, frame.nose, 0.45), 0, frame.half * 1.42, (frame.nose - frame.clear) * 0.7, spec.length * 0.84, { color: 0x08090b, shine: 0 })
 }
 
-function cabin(s, spec, frame, livery) {
+function cabin(s, spec, frame, livery, { topAt }) {
   const { along, half, belt, height, doorSplit, doorRear } = frame
   const zc = along(spec.cowl) - 0.02,
     zr0 = along(spec.crest),
@@ -209,13 +209,13 @@ function cabin(s, spec, frame, livery) {
   }
   const roofLine = (z) => {
     const t = clamp((z - zr0) / (zr1 - zr0), 0, 1)
-    return height - 0.055 - (spec.upright || spec.blind ? 0.01 : 0.05) * clamp((t - 0.3) / 0.7, 0, 1) ** 1.6
+    return height - 0.055 - (spec.upright || spec.blind ? 0.01 : (spec.droop ?? 0.085)) * clamp((t - 0.25) / 0.75, 0, 1) ** 1.5
   }
   const facesFront = [0, 0.3, 0.6, 0.84, 0.95],
     facesRear = [0.95, 0.84, 0.6, 0.3, 0]
   const loop = (v) => {
     const { x, a, b } = ring(v)
-    const y = (z) => lerp(belt - 0.02, roofLine(z), v)
+    const y = (z) => lerp((spec.upright || spec.pickup ? belt : topAt(Math.max(zc + 0.05, z))) - 0.02, roofLine(z), v)
     const bow = (u) => 0.12 * (1 - u * u)
     const pillar = 0.07
     const quarter = clamp(doorRear, doorSplit + 0.12, b - 0.2)
@@ -226,7 +226,7 @@ function cabin(s, spec, frame, livery) {
       Math.max(a + pillar + 0.05, doorSplit + 0.04),
       quarter - 0.03,
       quarter + 0.02,
-      b - 0.13,
+      spec.upright ? b - 0.13 : clamp(quarter + lerp(spec.quarter ?? 0.34, 0.1, v), quarter + 0.04, b - 0.13),
       b - 0.02,
     ]
     const points = [
@@ -278,11 +278,18 @@ function cabin(s, spec, frame, livery) {
     () => roofPaint('roof'),
     true,
   )
+  const ridgeAt = (z) => roofLine(z) + 0.05
+  const fallAway = (from, to) => Math.atan2(ridgeAt(from) - ridgeAt(to), to - from)
   if (spec.rails)
-    for (const side of [-1, 1]) s.box(side * (ring(1).x - 0.05), height - 0.045, (zr0 + zr1) / 2, 0.04, 0.045, (zr1 - zr0) * 0.82, { color: spec.rails, shine: 0.3 })
+    for (const side of [-1, 1])
+      for (let k = 0; k < 3; k++) {
+        const from = lerp(zr0, zr1, 0.08 + k * 0.28),
+          to = lerp(zr0, zr1, 0.08 + (k + 1) * 0.28)
+        s.box(side * (ring(1).x - 0.05), (ridgeAt(from) + ridgeAt(to)) / 2 - 0.01, (from + to) / 2, 0.04, 0.045, to - from + 0.01, { color: spec.rails, shine: 0.3 }, fallAway(from, to))
+      }
   if (!spec.upright && !spec.square && !spec.pickup) {
-    s.box(0, height - 0.035, zr1 - 0.2, 0.03, 0.07, 0.13, { color: ink, shine: 0.2 }, 0.35)
-    if (spec.deck === 1) s.box(0, height - 0.095, zr1 + 0.05, half * roofWidth * 1.8, 0.035, 0.2, { ...roofPaint('roof') }, 0.12)
+    s.box(0, ridgeAt(zr1 - 0.2) + 0.025, zr1 - 0.2, 0.03, 0.06, 0.13, { color: ink, shine: 0.2 }, 0.35)
+    if (spec.deck === 1) s.box(0, roofLine(zr1) + 0.004, zr1 + 0.05, half * roofWidth * 1.8, 0.035, 0.2, { ...roofPaint('roof') }, 0.2)
   }
 }
 
@@ -413,7 +420,7 @@ export function coachwork(s, spec, frame, livery) {
   const shape = bodyShape(spec, frame)
   const decal = decals(s, shape)
   shell(s, spec, frame, livery, shape)
-  cabin(s, spec, frame, livery)
+  cabin(s, spec, frame, livery, shape)
   face(s, spec, shape, decal)
   back(s, spec, shape, decal)
   flanks(s, spec, frame, shape, decal)

@@ -1,6 +1,6 @@
 export function cityBus(a, { place, box, soft, tire, glow, shade, indicating }) {
   const blue = 0x1b232c,
-    glass = 0x1d2c37,
+    glass = 0x31424d,
     red = 0xce2a33,
     white = 0xfaf2e8
   place(a, a.yaw)

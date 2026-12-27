@@ -49,7 +49,7 @@ function ribbon(skin, points, halfWidth, halfDepth) {
 }
 
 export function cockpit(group, { add, box, orb, pipe, skin, decal, badge, hoodRings, materials }) {
-  const { paint, chrome, rubber, ivory, seat, red, finish } = materials
+  const { paint, fascia, chrome, rubber, ivory, seat, red, finish } = materials
   const lining = finish(0xd8ccb6),
     card = finish(0xc9b292),
     trim = finish(0x2a2c33)
@@ -60,12 +60,12 @@ export function cockpit(group, { add, box, orb, pipe, skin, decal, badge, hoodRi
   const hood = add(skin(hoodRings), paint, 0, 0, 0, interior)
 
   function dashboard() {
-    box(1.4, 0.3, 0.12, paint, 0, 0.83, -0.6, 0.05, interior)
+    box(1.4, 0.3, 0.12, fascia, 0, 0.83, -0.6, 0.05, interior)
     box(1.43, 0.052, 0.36, trim, 0, 0.99, -0.7, 0.024, interior)
     box(1.41, 0.034, 0.05, trim, 0, 0.973, -0.545, 0.016, interior)
     for (const y of [0.948, 0.752]) box(1.36, 0.006, 0.01, chrome, 0, y, -0.538, 0.0025, interior)
     box(1.38, 0.05, 0.09, trim, 0, 0.705, -0.575, 0.022, interior)
-    box(0.37, 0.142, 0.012, paint, 0.45, 0.85, -0.538, 0.014, interior)
+    box(0.37, 0.142, 0.012, fascia, 0.45, 0.85, -0.538, 0.014, interior)
     box(0.35, 0.002, 0.004, trim, 0.45, 0.922, -0.531, 0.001, interior)
     box(0.05, 0.014, 0.014, chrome, 0.45, 0.8, -0.53, 0.005, interior)
     const handle = [
@@ -101,7 +101,7 @@ export function cockpit(group, { add, box, orb, pipe, skin, decal, badge, hoodRi
   function doors() {
     for (const side of [-1, 1]) {
       const x = side * 0.72
-      box(0.05, 0.12, 2.05, paint, x, 0.91, 0.2, 0.024, interior)
+      box(0.05, 0.12, 2.05, fascia, x, 0.91, 0.2, 0.024, interior)
       box(0.04, 0.44, 2.05, card, x + side * 0.012, 0.64, 0.2, 0.02, interior)
       box(0.012, 0.01, 1.9, chrome, x - side * 0.024, 0.852, 0.2, 0.004, interior)
       box(0.05, 0.05, 0.34, trim, x - side * 0.03, 0.74, 0.12, 0.02, interior)
@@ -133,7 +133,7 @@ export function cockpit(group, { add, box, orb, pipe, skin, decal, badge, hoodRi
         [side * 0.612, header, -0.425],
       ]
       const inset = (by, back) => pillar.map(([x, y, z]) => [x - side * by, y, z + back])
-      band(inset(-0.004, -0.02), 0.036, 0.012, paint)
+      band(inset(-0.004, -0.02), 0.036, 0.012, fascia)
       band(inset(0, 0.012), 0.033, 0.018, lining)
       band(inset(0.034, -0.004), 0.007, 0.011, rubber)
       band(
@@ -215,7 +215,7 @@ export function cockpit(group, { add, box, orb, pipe, skin, decal, badge, hoodRi
     ceiling.computeVertexNormals()
     const roof = add(ceiling, lining, 0, 0, 0, interior)
     roof.name = 'headliner'
-    box(1.36, 0.36, 0.2, paint, 0, 0.79, 1.38, 0.06, interior)
+    box(1.36, 0.36, 0.2, fascia, 0, 0.79, 1.38, 0.06, interior)
   }
 
   function seats() {

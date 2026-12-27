@@ -3,6 +3,9 @@ import { blinking } from './drive.js'
 import * as T from 'three'
 import { cockpit } from './cockpit.js'
 import { doorways } from './doorway.js'
+import { skyline } from './fleet.js'
+import { softenReflection } from './atmosphere.js'
+import { wetCoat } from './wetcoat.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 function decal(w, h, paint) {
@@ -14,29 +17,6 @@ function decal(w, h, paint) {
   texture.colorSpace = T.SRGBColorSpace
   texture.anisotropy = 4
   return new T.MeshBasicMaterial({ map: texture, transparent: true })
-}
-
-function reflections() {
-  const material = decal(512, 256, (c) => {
-    const g = c.createLinearGradient(0, 0, 0, 256)
-    for (const [y, color] of [
-      [0, '#5597cc'],
-      [0.38, '#ecfaff'],
-      [0.465, 'white'],
-      [0.47, '#4e6269'],
-      [0.51, '#242e38'],
-      [0.52, '#fff3dd'],
-      [0.6, '#878481'],
-      [1, '#343648'],
-    ])
-      g.addColorStop(y, color)
-    c.fillStyle = g
-    c.fillRect(0, 0, 512, 256)
-    c.fillStyle = '#33474f'
-    for (let x = 0; x < 512; x += 17) c.fillRect(x, 100 + 14 * Math.sin(x), 13, 30)
-  })
-  material.map.mapping = T.EquirectangularReflectionMapping
-  return material.map
 }
 
 function skin(rings) {
@@ -62,9 +42,9 @@ export function beetle() {
   const group = new T.Group()
   const shell = new T.Group()
   group.add(shell)
-  const envMap = reflections()
-  const finish = (color, reflectivity = 0, shininess = 35) =>
-    new T.MeshPhongMaterial({
+  const envMap = skyline()
+  const finish = (color, reflectivity = 0, shininess = 35) => {
+    const material = new T.MeshPhongMaterial({
       color,
       envMap,
       reflectivity,
@@ -73,6 +53,9 @@ export function beetle() {
       side: T.DoubleSide,
       specular: 0x534637,
     })
+    material.onBeforeCompile = softenReflection
+    return material
+  }
   const paint = finish(0xff9710, 0.074, 70),
     chrome = finish(0xf5f5f5, 0.88, 100)
   const glass = finish(0x193446, 0.32, 100),
@@ -88,6 +71,9 @@ export function beetle() {
   glass.opacity = 0.4
   glass.side = T.FrontSide
   glass.depthWrite = false
+  const fascia = finish(0xff9710, 0.074, 70)
+  fascia.color = paint.color
+  for (const outside of [paint, glass, red, lamp]) outside.onBeforeCompile = wetCoat
   const add = (geo, mat, x = 0, y = 0, z = 0, parent = shell) => {
     const part = new T.Mesh(geo, mat)
     parent.add(part)
@@ -368,7 +354,7 @@ export function beetle() {
       .map(([z, w, b, t]) =>
         circle((a, d) => [w * pow(a, 0.68), (t + b) / 2 + ((t - b) / 2) * pow(d, 0.64), z]),
       ),
-    materials: { paint, chrome, rubber, ivory, seat, red, finish },
+    materials: { paint, fascia, chrome, rubber, ivory, seat, red, finish },
   })
   const shadow = decal(128, 128, (c) => {
     const g = c.createRadialGradient(64, 64, 10, 64, 64, 64)

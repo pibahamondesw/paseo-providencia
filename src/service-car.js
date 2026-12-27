@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { elevation, slope } from './terrain.js'
 import { bodywork, carParts, lampBits, fireEngine, geometryOf } from './fleet.js'
+import { markingMaterial, patrolMarkings } from './carabineros.js'
 import { services } from './services.js'
 import { blinking, clamp } from './drive.js'
 
@@ -29,9 +30,7 @@ const signs = {
     { text: 'TAXI', color: '#111', at: [0, 1.46, frame.front + 1.92 + 0.11], size: [0.4, 0.11], yaw: 0 },
     { text: 'SAN 6748', color: '#f7b813', at: [1, 0.66, -0.35], size: [0.62, 0.13], sides: true },
   ],
-  police: () => [
-    { text: 'CARABINEROS', color: '#ffffff', at: [1, 0.6, 0.15], size: [1.75, 0.2], sides: true },
-  ],
+  police: () => [],
   ambulance: () => [
     { text: 'AMBULANCIA', color: '#c8202a', at: [1, 1.95, 0.95], size: [2.5, 0.42], sides: true },
     { text: 'SAMU', color: '#1d4f9c', at: [1, 1.5, 1.4], size: [1.2, 0.36], sides: true },
@@ -124,6 +123,7 @@ function buildVehicle(kind) {
       shell.add(label)
     }
   }
+  if (kind === 'police') shell.add(new T.Mesh(patrolMarkings(spec, frame), markingMaterial()))
   const bulb = (color, w, h, d, x, y, z) => {
     const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color }))
     mesh.position.set(x, y, z)
@@ -216,7 +216,7 @@ function buildVehicle(kind) {
       for (const turn of turns) turn.visible = blinking(car, side)
     }
   }
-  return { group, update, spec }
+  return { group, shell, update, spec }
 }
 
 const lerpDoor = (frame) => (frame.doorFront + frame.doorSplit) / 2 + 0.12
