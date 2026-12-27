@@ -1,5 +1,6 @@
 import { clamp, lerp } from './drive.js'
 import { bones, limb, rest } from './anatomy.js'
+import { pedalling } from './bicycles.js'
 
 const turn = Math.PI * 2
 const fraction = (value) => value - Math.floor(value)
@@ -88,7 +89,7 @@ function bend(from, to, lengthA, lengthB, pole) {
 
 export const gaits = {
   relaxed: {
-    reach: 0.33,
+    reach: 0.365,
     stance: 0.61,
     lift: 0.07,
     arms: 0.36,
@@ -98,7 +99,7 @@ export const gaits = {
     sway: 0.02,
   },
   brisk: {
-    reach: 0.37,
+    reach: 0.395,
     stance: 0.59,
     lift: 0.08,
     arms: 0.52,
@@ -108,7 +109,7 @@ export const gaits = {
     sway: 0.014,
   },
   swagger: {
-    reach: 0.34,
+    reach: 0.37,
     stance: 0.62,
     lift: 0.075,
     arms: 0.44,
@@ -120,7 +121,7 @@ export const gaits = {
   slouch: {
     slouch: true,
     crouch: 0.06,
-    reach: 0.29,
+    reach: 0.34,
     stance: 0.63,
     lift: 0.055,
     arms: 0.2,
@@ -130,7 +131,7 @@ export const gaits = {
     sway: 0.016,
   },
   heavy: {
-    reach: 0.28,
+    reach: 0.34,
     stance: 0.65,
     lift: 0.055,
     arms: 0.28,
@@ -141,7 +142,7 @@ export const gaits = {
   },
   shuffle: {
     crouch: 0.16,
-    reach: 0.19,
+    reach: 0.25,
     stance: 0.68,
     lift: 0.028,
     arms: 0.14,
@@ -235,8 +236,8 @@ function plantedAnkle({ forward, rise, toe }, lateral, y = 0) {
   return [lateral, y + rest.ankle(1)[1] + rise + lift, -forward - pivot * (1 - Math.cos(toe))]
 }
 
-export function solvePosture(p, look, { angle: phase, amount, time }) {
-  const { gait, girth } = look
+export function solvePosture(p, look, { angle: phase, amount, time, gait = look.gait }) {
+  const { girth } = look
   const sit = p.sit ?? 0,
     riding = p.bike || p.moto
   const still = (1 - amount) * (1 - sit) * (riding ? 0 : 1)
@@ -246,8 +247,9 @@ export function solvePosture(p, look, { angle: phase, amount, time }) {
   const breath = Math.sin(time * 1.5 + p.seed * 3) * 0.004
 
   const airborne = gait.stance < 0.45
+  const flight = 1 - ramp(0.4, 0.52, gait.stance)
   const beat = Math.cos(2 * (phase - Math.PI * gait.stance))
-  const height = airborne ? lerp(0.918, 0.897 + 0.03 * -beat, amount) : walkingHip(cycle, gait, amount)
+  const height = lerp(walkingHip(cycle, gait, amount), lerp(0.918, 0.897 + 0.03 * -beat, amount), flight)
   const seat = p.back ? 0.43 : p.driver ? 0.4 : 0.49
   const hips = riding
     ? p.moto
@@ -263,7 +265,7 @@ export function solvePosture(p, look, { angle: phase, amount, time }) {
       ? 0.36
       : 0.62
     : lerp(gait.lean * (0.45 + 0.55 * amount), p.back ? -0.1 : -0.02, sit)
-  const stoop = look.age === 'senior' ? 0.16 : gait.slouch ? 0.08 : 0
+  const stoop = (p.duck ?? 0) * 0.47 + (look.age === 'senior' ? 0.16 : gait.slouch ? 0.08 : 0)
   const recoil = 0.2 * (p.flinch ?? 0) - 0.1 * (p.punch ?? 0)
   const glance = clamp(p.look || 0, -1.35, 1.35)
 
@@ -298,13 +300,14 @@ export function solvePosture(p, look, { angle: phase, amount, time }) {
       toe = 0.05
       knees = [side * 0.45, 0.4, -1]
     } else if (p.bike) {
-      ankle = [side * 0.1, 0.42 + 0.17 * Math.cos(phase) * side, 0.12 + 0.17 * Math.sin(phase) * side]
-      toe = -0.18
+      const pedal = pedalling.pedal(phase, side)
+      ankle = [side * 0.105, pedal.y + 0.105, pedal.z + 0.11]
+      toe = -0.2 + 0.12 * Math.sin(phase) * side
     } else if (sit > 0) {
-      const floor = p.onGrass ? 0.44 : p.back ? 0.22 : 0.09
+      const floor = p.onGrass ? 0.44 : p.seated ? 0.09 : p.back ? 0.26 : 0.235
       const seated = [side * (p.onGrass ? 0.16 : 0.115), floor, p.onGrass ? -0.6 : p.driver ? -0.6 : -0.45]
       ankle = between(ankle, seated, sit)
-      toe = lerp(toe, p.onGrass || p.driver ? 0.6 : 0, sit)
+      toe = lerp(toe, p.onGrass ? 0.6 : 0.08, sit)
       knees = between(knees, [side * 0.2, 0.9, -0.8], sit)
     }
     const leg = bend(hip, ankle, thigh, shin, knees)
@@ -351,6 +354,7 @@ export function solvePosture(p, look, { angle: phase, amount, time }) {
     spineAt,
     chest,
     chestAt,
+    pitch: -lean - stoop + recoil,
     onChest,
     head,
     headAt,
@@ -374,11 +378,13 @@ function reachFor(p, look, side, { hips, time, amount, shoulder, headAt }) {
     })
   if (p.flinch && side === -1)
     return reaching(lerp(-0.2, 0.17, p.flinch), y + lerp(0, 0.36, p.flinch), z - 0.2, { elbowOut: 0.7 })
+  if (p.grip && side === 1) return [...p.grip]
   const custom = side === (p.customer ? -1 : 1) && (p.bag || p.reach)
   if (custom) return reaching(side * 0.33, y - 0.02 + 0.37 * (p.reach ?? 0), -0.12 - 0.34 * (p.reach ?? 0))
   if (p.hands) return reaching(side * p.hands.spread, y + p.hands.height, z - p.hands.reach)
+  if (p.dog && side === 1) return reaching(0.31, y + 0.09, z - 0.24)
   if (p.moto) return reaching(side * 0.36, 1.2, -0.56, { elbowOut: 1, elbowBack: 0.2 })
-  if (p.bike) return reaching(side * 0.25, 1.1, -0.46, { elbowOut: 0.8 })
+  if (p.bike) return reaching(side * 0.25, 1.12, -0.42, { elbowOut: 0.5 })
   if (p.driver && !p.bag && (p.sit ?? 0) > 0.8)
     return reaching(side * 0.17, y + 0.34, z - 0.44, { elbowOut: 0.6 })
   if (side === 1 && p.wave !== undefined)

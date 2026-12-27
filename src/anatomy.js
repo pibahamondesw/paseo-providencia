@@ -425,16 +425,16 @@ function sculptEar(body, side, sides) {
 
 export function bodyGeometry(female, fine) {
   const body = new Sculpture()
-  const sides = fine ? 11 : 6
-  sculptTorso(body, female, fine ? 22 : 10)
+  const sides = fine ? 14 : 7
+  sculptTorso(body, female, fine ? 26 : 12)
   for (const side of [1, -1]) {
     sculptArm(body, side, female, sides)
     sculptHand(body, side, female, fine ? 9 : 4)
-    sculptLeg(body, side, female, fine ? 13 : 6)
+    sculptLeg(body, side, female, fine ? 16 : 7)
     sculptShoe(body, side, female, fine ? 12 : 6)
     if (fine) sculptEar(body, side, 7)
   }
-  sculptHead(body, female, fine ? [30, 27] : [10, 9])
+  sculptHead(body, female, fine ? [40, 34] : [14, 11])
   return body.geometry()
 }
 

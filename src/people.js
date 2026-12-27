@@ -2,6 +2,8 @@ import { angle, clamp, lerp } from './drive.js'
 import { across, along, pedestrianPhase, cycleTime, distance, point } from './rules.js'
 import { gapAhead } from './impact.js'
 import { pavement } from './terrain.js'
+import { newTread } from './tread.js'
+import { sideStep, wayAround } from './elbow-room.js'
 
 const heading = (from, to) => Math.atan2(to.x - from.x, from.z - to.z)
 const fraction = (value) => value - Math.floor(value)
@@ -64,6 +66,7 @@ export function walker(path, options) {
     aside: 0,
     sway: 0,
     slip: { x: 0, z: 0 },
+    tread: newTread(),
     ...options,
   }
   if (person.length) person.yaw = pathYaw(person)
@@ -277,8 +280,15 @@ function arrive(person) {
 const passed = (person, before, spot) =>
   (spot - before) * person.direction >= 0 && (person.travelled - spot) * person.direction > 0
 
+const crossingTime = 12.4
+const crossingPace = (mark, speed) => (mark.type === 'light' ? Math.max(speed, (2 * (mark.width + 0.92)) / crossingTime) : speed)
+const fastestWalk = ({ senior, child }) => (senior ? 1.05 : child ? 1.6 : 1.9)
+
+export const canCrossInTime = (person, mark) => crossingPace(mark, 0) <= fastestWalk(person)
+
 function wantsToCross(person, mark) {
   if (person.lastCrossing === mark || person.fleeing > 0) return false
+  if (!(person.group?.members ?? [person]).every((p) => canCrossInTime(p, mark))) return false
   const { seed } = person.group?.leader ?? person
   return fraction(seed * 7.13 + mark.x * 0.173 + mark.z * 0.091 + (person.crossed ?? 0) * 0.618) < 0.55
 }
@@ -373,19 +383,44 @@ function roomPastParked(person, parked) {
   return aside
 }
 
-function driftAside(person, aside, dt) {
-  const limit = veer * person.velocity
+function startInClearLane(person, aside) {
+  if (person.odometer < 0.1) person.aside = aside
+}
+
+function driftAside(person, aside, dt, hurried) {
+  const limit = Math.max(veer * person.velocity, hurried ? 0.4 : 0)
   const wanted = clamp((aside - person.aside) * 1.8, -limit, limit)
-  person.sway += clamp(wanted - person.sway, -dt * 0.9, dt * 0.9)
+  person.sway += clamp(wanted - person.sway, -dt * (hurried ? 2.4 : 0.9), dt * (hurried ? 2.4 : 0.9))
   person.sway = clamp(person.sway, -limit, limit)
   person.aside += person.sway * dt
 }
 
-function advanceOnPath(person, dt, peers, parked) {
+const closeCall = 1.3
+const glance = 0.2
+const openRoad = 4.4
+
+function lookAhead(person, wish, ways, dt) {
+  if (!ways) return { aside: wish, open: Infinity }
+  person.nextGlance = (person.nextGlance ?? (person.seed % 1) * glance) - dt
+  if (!person.outlook || person.nextGlance <= 0) {
+    person.outlook = ways.passage(person, wish)
+    person.nextGlance = person.runner ? 0.07 : glance
+  }
+  return person.outlook.open >= openRoad ? { aside: wish, open: Infinity } : person.outlook
+}
+
+
+function advanceOnPath(person, dt, peers, parked, ways) {
   const room = makeRoom(person, peers)
-  const { pace } = room
-  const aside = roomPastParked(person, parked) ?? room.aside
-  driftAside(person, aside, dt)
+  const wish = roomPastParked(person, parked) ?? room.aside
+  const { aside, open } = lookAhead(person, wish, ways, dt)
+  const hurried = open < closeCall && Math.abs(aside - person.aside) > 0.05
+  const pace = hurried ? Math.min(room.pace, clamp(open / closeCall, 0.3, 1)) : room.pace
+  if (ways && !person.settledIn) {
+    person.settledIn = true
+    startInClearLane(person, aside)
+  }
+  driftAside(person, aside, dt, hurried)
   const yaw = pathYaw(person)
   person.course += angle(yaw - person.course) * (1 - Math.exp(-dt * 5))
   const turning = clamp(Math.cos(person.yaw - yaw) * 1.4, 0.12, 1)
@@ -468,7 +503,7 @@ const noPeers = []
 
 const horizon = 150
 
-export function stroll(person, dt, { car, time, incidents = [], isBlocked = () => false, peers = noPeers, parked = noPeers }) {
+export function stroll(person, dt, { car, time, incidents = [], isBlocked = () => false, peers = noPeers, parked = noPeers, ways }) {
   if (person.pause > 0) {
     person.pause -= dt
     if (person.pause > 0) {
@@ -532,10 +567,14 @@ export function stroll(person, dt, { car, time, incidents = [], isBlocked = () =
   const before = { x: person.x, z: person.z }
   const outward = (person.x - car.x) * person.dx + (person.z - car.z) * person.dz
   if (person.sidewalk && outward > 0 && distance(person, car) > horizon) reverse(person)
-  advanceOnPath(person, dt, peers, parked)
+  const stride = person.stride
+  advanceOnPath(person, dt, peers, parked, ways)
   if (person.mark) return
   skirtAround(person, car, dt)
   Object.assign(person, positionOnPath(person))
+  const travel = distance(before, person)
+  person.stride = stride + travel * 5
+  person.motion = clamp(travel / Math.max(0.001, dt * person.speed * 0.84), 0, 1)
   faceTheWay(person, before, dt)
   if (person.stairs) person.ground = pavement - depthOnStairs(person)
 }
@@ -579,11 +618,19 @@ function mayCross(person, time, dt, vehicles, pace) {
   return person.looked >= 0.35
 }
 
+function placeOnCrossing(person, m, dt) {
+  const onRoad = Math.abs(person.offset) < m.width
+  person.ground = lerp(person.ground ?? 0, onRoad ? 0 : pavement, 1 - Math.exp(-dt * 12))
+  const spot = point(m, person.track, person.offset)
+  person.x = spot.x + person.slip.x
+  person.z = spot.z + person.slip.z
+}
+
 export function walkAcross(person, time, dt, vehicles) {
   const m = person.mark
   const [car] = vehicles
   const span = m.width + 0.92
-  const pace = m.type === 'light' ? Math.max(person.speed, (2 * span) / 12.4) : person.speed
+  const pace = crossingPace(m, person.speed)
   const walking = !person.crossing && walkToSpot(person, dt)
   if (person.crossing) settleSlip(person, dt)
   if (!person.crossing && !walking && mayCross(person, time, dt, vehicles, pace)) {
@@ -592,7 +639,17 @@ export function walkAcross(person, time, dt, vehicles) {
     if (person.group) person.group.going = m
   }
   if (person.crossing) {
-    const obstructed = vehicles.some((v) => along(person, v) > 0 && gapAhead(person, v) < 0.8)
+    const heading = { x: person.x, z: person.z, walk: true, dx: -m.dz * person.side, dz: m.dx * person.side }
+    const obstructed = vehicles.find((v) => along(heading, v) > 0 && gapAhead(heading, v) < 0.75)
+    person.held = obstructed && Math.abs(obstructed.speed || 0) < 0.3 ? (person.held ?? 0) + dt : 0
+    if (person.held > 0.7) {
+      const goal = wayAround(m, person.track, obstructed)
+      person.track = sideStep(person.track, goal, pickUpPace(person, pace, dt))
+      const sideways = Math.sign(goal - person.track) || 1
+      face(person, Math.atan2(m.dx * sideways, -m.dz * sideways), dt, 8)
+      placeOnCrossing(person, m, dt)
+      return
+    }
     const reaction = obstructed ? 'freeze' : react(person, car, time)
     turnHead(person, reaction !== 'calm' || distance(person, car) < 13 ? car : null, dt)
     person.wave = time < (person.wavingUntil ?? -1) ? time : undefined
@@ -600,10 +657,6 @@ export function walkAcross(person, time, dt, vehicles) {
     person.offset += pickUpPace(person, desired, dt) * person.side
     face(person, Math.atan2(-m.dz * person.side, -m.dx * person.side), dt, 8)
   }
-  const onRoad = Math.abs(person.offset) < m.width
-  person.ground = lerp(person.ground ?? 0, onRoad ? 0 : pavement, 1 - Math.exp(-dt * 12))
-  const spot = point(m, person.track, person.offset)
-  person.x = spot.x + person.slip.x
-  person.z = spot.z + person.slip.z
+  placeOnCrossing(person, m, dt)
   if (person.crossing && person.offset * person.side >= span) keepWalking(person)
 }

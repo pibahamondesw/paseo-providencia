@@ -72,7 +72,7 @@ export function spotOn({ path, legs }, travelled) {
   return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, z: path[i - 1].z + (path[i].z - path[i - 1].z) * t }
 }
 
-export function sidewalkNetwork(network) {
+export function sidewalkNetwork(network, channel) {
   const known = new Map()
   const isClear = (p) => (network.closest(p.x, p.z, null, true)?.edge ?? 10) > 0.3
 
@@ -83,6 +83,15 @@ export function sidewalkNetwork(network) {
       finish = turns[1] ? along(line, turns[1].points[0]) : Math.max(s.length - 6, s.length * 0.7)
     if (finish - start < 0.4) return null
     const offset = side * corridor(s)
+    if (channel) {
+      for (let t = start; t < finish; t += 2) {
+        const p = point(s, t, offset)
+        const bank = channel.distance(p.x, p.z)
+        if (bank > 22.65 || bank < 18) continue
+        const next = point(s, t + 2, offset)
+        if (Math.abs(channel.distance(next.x, next.z) - bank) < 1) return null
+      }
+    }
     const path = [
       ...(turns[0] ? turns[0].points.slice(1).reverse() : []),
       point(s, start, offset),

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { atmosphere } from './atmosphere.js'
+import { solidsFirst } from './fleet.js'
 import { bodyGeometry, boneCount, headwear, headwearGeometry, regions, skirtGeometry } from './anatomy.js'
 
 const capacity = 420
@@ -58,9 +59,7 @@ const vertexBody = `
   presence = slot.y;
 `
 
-const fadeOut = `
-  if(presence < 1. && fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584)))) >= presence) discard;
-`
+const fadeOut = 'if(presence < .5) discard;'
 
 const fragmentHead = `
   varying vec3 resting;
@@ -98,12 +97,13 @@ const fragmentHead = `
     float smile = p.y - .031 - x * x * 5.;
     color = mix(color, lip, within(1., length(vec2(p.x / .0235, smile / (.0072 - .0015 * (1. - female))))) * .9);
     color = mix(color, lip * .4, within(.0011, abs(smile)) * within(.0215, x));
-    float lid = .0061 * (1. - look(7, owner).w);
+    float lid = .0056 * (1. - look(7, owner).w);
     vec2 eye = vec2(x - .0335, p.y - .104 - (x - .0335) * .06);
     float opening = length(vec2(eye.x / .0158, eye.y / max(lid, .0008)));
-    vec3 ball = mix(vec3(.52, .48, .45), vec3(.07, .035, .022), within(.0078, length(eye)));
+    vec3 ball = mix(vec3(.43, .4, .37), mix(vec3(.055,.028,.016),vec3(.11,.135,.095),smoothstep(.28,.63,skin.r)), within(.006, length(eye)));
     ball = mix(ball, vec3(.01), within(.0034, length(eye)));
-    ball += .45 * within(.0014, length(vec2(p.x - sign(p.x) * .0335 + .002, eye.y - .0026)));
+    ball *= .83 - .17 * smoothstep(-.002,.005,eye.y);
+    ball += .64 * within(.0014, length(vec2(p.x - sign(p.x) * .0335 + .002, eye.y - .0026)));
     color = mix(color, ball, within(1., opening));
     float lash = within(1.28 + .12 * female, opening) * (1. - within(1., opening)) * step(-.001, eye.y);
     color = mix(color, vec3(.04, .025, .02), lash * (.55 + .45 * female));
@@ -277,7 +277,7 @@ function skinnedMaterials(texture) {
   const bind = (shader) => {
     shader.uniforms.folk = { value: texture }
   }
-  const surface = new T.MeshLambertMaterial()
+  const surface = new T.MeshLambertMaterial({ transparent: true })
   surface.onBeforeCompile = (shader) => {
     bind(shader)
     const { sunward, sunlight, horizon } = atmosphere
@@ -297,7 +297,6 @@ function skinnedMaterials(texture) {
       'uniform vec3 sunward;uniform vec3 sunlight;uniform vec3 horizon;\n' +
       fragmentHead +
       shader.fragmentShader
-        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${fadeOut}`)
         .replace('#include <color_fragment>', 'diffuseColor.rgb = outfit() * .94 + .009;')
         .replace(
           '#include <normal_fragment_maps>',
@@ -315,9 +314,11 @@ function skinnedMaterials(texture) {
           float gleam = pow(saturate(dot(normal, normalize(eyeward + sunSide))), bare ? 22. : 40.) * saturate(facing * 3.);
           float lit = saturate(dot(reflectedLight.directDiffuse, vec3(1.)) / max(.02, dot(diffuseColor.rgb, vec3(1.))));
           if(bare) outgoingLight += diffuseColor.rgb * vec3(.2, .06, .035) * exp(-facing * facing * 11.) * sunlight;
+          if(stuff == IS_FACE) outgoingLight += diffuseColor.rgb * horizon * .22;
           outgoingLight += horizon * rim * (bare ? .07 : .05 + .35 * dot(diffuseColor.rgb, vec3(.333)));
           outgoingLight += sunlight * gleam * lit * (bare ? .085 : stuff == IS_HAIR ? .12 : stuff == IS_SHOE ? .14 : .015);
-          #include <opaque_fragment>`,
+          #include <opaque_fragment>
+          gl_FragColor.a *= presence;`,
         )
   }
   const shadow = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking })
@@ -354,6 +355,7 @@ export function folkRenderer(scene) {
     mesh.castShadow = castShadow
     mesh.receiveShadow = true
     mesh.frustumCulled = false
+    mesh.renderOrder = solidsFirst
     scene.add(mesh)
     const entry = { mesh, geometry, slots, count: 0 }
     groups.push(entry)

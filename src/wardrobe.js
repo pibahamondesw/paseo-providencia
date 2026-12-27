@@ -54,14 +54,14 @@ const layers = {
   sweater: (r) => ({ top: pick([...earthy, ...neutrals, 0x8e2f46], r(10)), pattern: pick(['knit', 'stripes', 'knit'], r(32)), accent: pick(neutrals, r(12)), sleeve: 1, loose: 0.014, ...jeans(r), shoes: pick([...leather, ...sneakers], r(14)) }),
 }
 const winter = {
-  puffer: (r) => ({ top: pick([0x1e1f24, 0x2b3444, 0x4e5a3c, 0x8e2f46, 0xb89b78], r(10)), pattern: 'quilted', hood: true, sleeve: 1, loose: 0.036, ...jeans(r), shoes: pick([...leather, ...sneakers], r(14)) }),
+  puffer: (r) => ({ top: pick([0x1e1f24, 0x2b3444, 0x4e5a3c, 0x8e2f46, 0xb89b78, 0x395b68, 0x795769, 0xddcbb2, 0xa65538], r(10)), pattern: 'quilted', hood: true, sleeve: 1, loose: 0.036, ...jeans(r), shoes: pick([...leather, ...sneakers], r(14)) }),
   coat: (r) => ({ ...shirt(r), pattern: 'knit', layer: pick([0xb08d62, 0x2a2d33, 0x5b5f55, 0x4a2f34, 0x8b8f94], r(12)), blazer: true, coat: true, collar: true, loose: 0.018, garment: 'trousers', bottom: pick([...formal, ...denim], r(13)), fabric: 'pressed', wide: 0.01 }),
 }
 
 const rails = {
   1: ['casual', 'casual', 'relaxed', 'smart', 'sporty', 'office', 'casual', 'smart'],
   2: ['hoodie', 'denimJacket', 'cardigan', 'sweater', 'smart', 'office', 'casual'],
-  3: ['puffer', 'coat', 'puffer', 'hoodie', 'coat', 'sweater', 'puffer'],
+  3: ['puffer', 'coat', 'denimJacket', 'hoodie', 'coat', 'sweater', 'puffer', 'cardigan'],
   4: ['casual', 'denimJacket', 'smart', 'cardigan', 'hoodie', 'office', 'sporty', 'casual'],
 }
 const ladies = { 1: ['dress', 'skirt', 'blouse', 'dress', 'blouse'], 2: ['blouse', 'skirt'], 3: [], 4: ['dress', 'blouse', 'skirt'] }
@@ -90,6 +90,13 @@ export function outfitFor({ age, female, runner }, r) {
   if (age === 'senior' && ['sporty', 'relaxed', 'hoodie'].includes(choice)) choice = season === 1 ? 'smart' : 'cardigan'
   if (age === 'teen' && choice === 'office') choice = 'relaxed'
   const outfit = { style: choice, ...wardrobes[choice](r) }
+  const dye = (color, variation) => {
+    const shade = 0.84 + variation * 0.29
+    const channel = (shift) => Math.min(255, Math.round(((color >> shift) & 255) * shade)) << shift
+    return channel(16) | channel(8) | channel(0)
+  }
+  outfit.top = dye(outfit.top, r(37))
+  if (outfit.layer) outfit.layer = dye(outfit.layer, r(38))
   const cold = season === 3
   return {
     ...outfit,

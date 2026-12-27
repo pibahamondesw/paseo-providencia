@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { persona } from './persona.js'
 import { solvePosture, strideAngle, writeBones } from './posture.js'
+import { strideFor } from './tread.js'
 import { folkRenderer } from './folk.js'
 import { dressFor, fabrics, patterns } from './wardrobe.js'
 
@@ -14,13 +15,16 @@ function tone(hex) {
 const coverage = { trousers: 1.1, shorts: 0.42, skirt: 0, dress: 0 }
 const hemline = { trousers: 0.9, shorts: 0.9, skirt: 1.01, dress: 0.86 }
 
+const helmets = [0xf0f1ee, 0x1c1e22, 0xc9302c, 0x2b5f9e, 0xd9e03a, 0x3d4247]
+const wearsHelmet = (p) => (p.seed * 2.71) % 1 > 0.18
+
 function accessoriesOf(look, p) {
   const worn = []
   if (p.moto) return ['motorcyclist']
-  const tucked = look.hat || p.bike
+  const tucked = look.hat || (p.bike && wearsHelmet(p))
   if (look.hairStyle !== 'bald') worn.push(tucked && look.hairStyle === 'curly' ? 'short' : look.hairStyle)
-  if (p.bike) worn.push('cyclist')
-  else if (look.hat) worn.push(look.beanie ? 'beanie' : 'cap')
+  if (p.bike && wearsHelmet(p)) worn.push('cyclist')
+  else if (look.hat && !p.bike) worn.push(look.beanie ? 'beanie' : 'cap')
   if (look.glasses && !look.shades) worn.push('glasses')
   if (look.collar) worn.push('collar')
   if (look.hood) worn.push('hood')
@@ -52,7 +56,7 @@ export function figures(scene, batch, tools) {
     write(look.shoes, look.girth)
     write(look.hair, look.beard ? 1 : 0)
     write(look.stripe ?? 0, look.stripe ? 1 : 0)
-    write(p.moto ? look.top : p.bike ? 0xe9b92f : (look.hat ?? 0), blink)
+    write(p.moto ? look.top : p.bike ? helmets[Math.floor(p.seed * 5.3) % helmets.length] : (look.hat ?? 0), blink)
     folk.data[i++] = look.layer ? 0.02 : look.neckline
     folk.data[i++] = look.female ? 1 : 0
     folk.data[i++] = look.belt ? 1 : 0
@@ -67,13 +71,16 @@ export function figures(scene, batch, tools) {
   }
 
   const shaded = (hex) => tone(hex).clone().multiplyScalar(0.72).getHex()
-  function carried(look, p, y, z, girth, hands, shoulder) {
+  function carried(look, p, y, z, girth, hands, shoulder, posture) {
     if (look.bag === 'backpack' && !p.sit) {
-      const back = z + 0.1 * girth + 0.08
-      soft(look.leather, 0, y + 0.31, back, 0.27, 0.4, 0.14)
-      soft(shaded(look.leather), 0, y + 0.22, back + 0.075, 0.21, 0.17, 0.06)
-      box(shaded(look.leather), 0, y + 0.37, back + 0.066, 0.23, 0.012, 0.02)
-      rod(shaded(look.leather), -0.03, y + 0.515, back - 0.02, 0.03, y + 0.515, back - 0.02, 0.018)
+      const shade = shaded(look.leather)
+      const tilt = posture.pitch
+      const onBack = (up, out) => posture.onChest([0, up, 0.1 * girth + 0.08 + out])
+      soft(look.leather, ...onBack(1.24, 0), 0.27, 0.4, 0.14, tilt)
+      soft(shade, ...onBack(1.15, 0.075), 0.21, 0.17, 0.06, tilt)
+      box(shade, ...onBack(1.3, 0.066), 0.23, 0.012, 0.02, tilt)
+      const [, top, depth] = onBack(1.445, -0.02)
+      rod(shade, -0.03, top, depth, 0.03, top, depth, 0.018)
     } else if (look.bag === 'handbag') {
       const x = 0.225 * girth
       soft(look.leather, x, y - 0.02, z + 0.03, 0.085, 0.19, 0.25)
@@ -114,9 +121,11 @@ export function figures(scene, batch, tools) {
     if (row < 0) return
     const seated = (p.sit ?? 0) > 0.5
     const moving = p.speed === 0 || step === 0 || p.bike || p.moto || p.idle ? 0 : 1 - (p.sit ?? 0)
-    const amount = p.motion ?? moving
-    const angle = p.bike ? step : strideAngle(step / 5, look.gait, look.height)
-    const posture = solvePosture(p, look, { angle, amount, time })
+    const stride = p.tread && !p.incident
+      ? strideFor(p.tread, look, { step, yaw: p.yaw, time })
+      : { amount: p.motion ?? moving, angle: p.bike ? step : strideAngle(step / 5, look.gait, look.height) }
+    stride.amount *= 1 - (p.sit ?? 0)
+    const posture = solvePosture(p, look, { ...stride, time })
     writeBones(folk.data, row * folk.stride, tools.root.matrix, posture)
     dress(row, look, p, seated, time)
     folk.show(row, tools.visibility(), {
@@ -127,6 +136,7 @@ export function figures(scene, batch, tools) {
     })
     const [, y, z] = posture.hips
     const hands = [posture.limbs[1].hand, posture.limbs[-1].hand]
+    if (p.nozzleHand) p.nozzleHand.set(...hands[0]).applyMatrix4(tools.root.matrix)
     if (p.umbrella) {
       const [x, h, d] = hands[1]
       const top = posture.headAt[1] + 0.52
@@ -178,7 +188,8 @@ export function figures(scene, batch, tools) {
         tools.glow(0xbfe0ff, x, h + 0.041, d - 0.013, 0.063, 0.128, 0.005, -0.75)
       }
     }
-    carried(look, p, y, z, girth, hands, posture.limbs[1].shoulder)
+    carried(look, p, y, z, girth, hands, posture.limbs[1].shoulder, posture)
+    if (p.dog) return hands[0]
   }
 
   function stroller(color) {

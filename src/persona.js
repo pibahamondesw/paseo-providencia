@@ -21,11 +21,11 @@ export const uniforms = {
   aramco: { top: 0x0a7f8c, bottom: 0x1e2c3a, shoes: 0x15161a, hat: 0x84bd00, stripe: 0xf0f3f2 },
   petrobras: { top: 0x0c8a4a, bottom: 0x23302a, shoes: 0x15161a, hat: 0xf5c518, stripe: 0xf5c518 },
   petroprix: { top: 0xf08a1d, bottom: 0x20355f, shoes: 0x15161a, hat: 0x20428f, stripe: 0xf4f4f0 },
-  driver: { top: 0x2d6f9d, bottom: 0x2a3346, shoes: 0x5d3f2b, hat: 0x22699d },
+  driver: { top: 0xe8e4da, layer: 0x47617f, bottom: 0x2b2e36, shoes: 0xeceae4, hat: 0x24272e, fabric: 'denim', trainers: true, loose: 0.012, wide: 0.014 },
 }
 
 function chooseGait(p, age, girth, roll) {
-  if (p.runner) return gaits.run
+  if (p.runner) return gaits.brisk
   if (age === 'senior') return gaits.shuffle
   if (age === 'child') return roll < 0.45 ? gaits.skip : gaits.relaxed
   if (girth > 1.22) return gaits.heavy
@@ -38,7 +38,7 @@ function chooseActivity(p, age, roll) {
   if (p.bike || p.uniform || p.driver || p.customer || age === 'child') return null
   if (p.seated) return pick(['book', 'phone', 'coffee', 'phone', null, 'tablet'], roll)
   if (age === 'senior') return roll < 0.5 ? 'cane' : roll < 0.65 ? 'newspaper' : null
-  if (p.holding || p.stroller) return null
+  if (p.holding || p.stroller || p.dog) return null
   return pick(
     ['phone', null, 'call', null, 'phone', 'headphones', 'coffee', 'bags', null, 'book', 'phone', null],
     roll,
@@ -115,6 +115,7 @@ export function persona(p) {
         : pick(['backpack', null, female ? 'handbag' : 'messenger', null, 'backpack', null], r(19)),
     leather: pick(leathers, r(20)),
     gait: personalGait(chooseGait(p, age, girth, r(22)), r),
+    sprint: personalGait(gaits.run, r),
     activity: chooseActivity(p, age, r(23)),
   }
   p.persona = value

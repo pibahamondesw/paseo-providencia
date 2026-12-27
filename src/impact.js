@@ -4,7 +4,7 @@ import { clamp, lerp } from './drive.js'
 const bodies = {
   beetle: { mass: 820, length: 2.08, width: 0.85 },
   auto: { mass: 1250, length: 2.12, width: 0.92 },
-  bus: { mass: 11500, length: 5.23, width: 1.26 },
+  bus: { mass: 11500, length: 5.5, width: 1.26 },
   motorcycle: { mass: 240, length: 1.07, width: 0.42 },
   bike: { mass: 90, length: 0.92, width: 0.35 },
   walk: { mass: 75, length: 0.28, width: 0.28 },
@@ -56,7 +56,7 @@ export function gapAhead(a, b) {
   const length = b.body
     ? b.body.length
     : b.bus
-      ? 5.23
+      ? 5.5
       : b.walk
         ? 0.37
         : b.motorcycle
@@ -73,7 +73,7 @@ export function gapAhead(a, b) {
     return Infinity
   return (
     d -
-    (a.body ? a.body.length : a.bus ? 5.23 : a.walk ? 0.28 : a.motorcycle || a.bike ? 0.96 : 2.15) -
+    (a.body ? a.body.length : a.bus ? 5.5 : a.walk ? 0.28 : a.motorcycle || a.bike ? 0.96 : 2.15) -
     lerp(width, length, alignment)
   )
 }

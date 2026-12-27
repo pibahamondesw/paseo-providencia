@@ -1,7 +1,7 @@
 import { pavement } from './terrain.js'
 import { clamp, key, lerp, randomSource, tile } from './drive.js'
 import { across, along, cycleTime, distance, pedestrianPhase, point } from './rules.js'
-import { waitToCross, walker } from './people.js'
+import { canCrossInTime, waitToCross, walker } from './people.js'
 import { sidewalkNetwork, spotOn } from './sidewalks.js'
 import { metroSize } from './places.js'
 import { doorLook } from './doors.js'
@@ -62,7 +62,8 @@ function crossingPeople(walkways, marks, time, enlist) {
 
 function crossingPerson(walkways, sidewalk, crossing, seed, time) {
   const { mark: m, heading: side, travelled } = crossing
-  const kind = Math.floor(seed * 7 + side * 1.5) % 5
+  const roll = Math.floor(seed * 7 + side * 1.5) % 7
+  const kind = roll === 0 && !canCrossInTime({ senior: true }, m) ? 2 : roll
   const pace = kind === 0 ? 0.75 + (seed % 0.26) : kind === 1 ? 2.55 + (seed % 0.87) : 1.22 + (seed % 0.66)
   const span = m.width + 0.92
   const person = walker(sidewalk.path, {
@@ -152,14 +153,42 @@ function strollingGroup(walkways, sidewalk, random, enlist) {
   })
 }
 
-function chattingFriends(id, center, seed, ground, enlist) {
+const roomToStand = 0.26
+const nudges = [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, 3.2, -3.2]
+const settledSpots = new WeakMap()
+
+const isOpen = (places, p) =>
+  places.streetEdge(p.x, p.z) > 0.5 &&
+  !places.isBlocked(p, roomToStand) &&
+  !places.propsNear(p, 1).some((prop) => distance(prop, p) < prop.reach + roomToStand)
+
+function openSpot(places, id, spotsAt) {
+  if (!places) return spotsAt(0, 0)
+  if (!settledSpots.has(places)) settledSpots.set(places, new Map())
+  const known = settledSpots.get(places)
+  if (known.has(id)) return known.get(id)
+  const candidates = nudges.flatMap((nudge) => [spotsAt(nudge, 0), spotsAt(0, nudge)])
+  const open = candidates.find((spots) => spots.every((p) => isOpen(places, p))) ?? null
+  known.set(id, open)
+  return open
+}
+
+const circleOf = (center, seed, count) =>
+  Array.from({ length: count }, (_, i) => {
+    const a = seed * 6 + (i * Math.PI * 2) / count
+    return { x: center.x + Math.sin(a) * 0.62, z: center.z - Math.cos(a) * 0.62 }
+  })
+
+function chattingFriends(places, id, center, seed, ground, enlist) {
   const count = 2 + (Math.floor(seed * 10) % 2)
+  const circle = openSpot(places, id, (dx, dz) => circleOf({ x: center.x + dx, z: center.z + dz }, seed, count))
+  if (!circle) return
   const friends = { members: [] }
   for (let i = 0; i < count; i++) {
     const a = seed * 6 + (i * Math.PI * 2) / count
     const yaw = a + Math.PI
     enlist(`chat:${id}:${i}`, () => {
-      const person = walker([{ x: center.x + Math.sin(a) * 0.62, z: center.z - Math.cos(a) * 0.62 }], {
+      const person = walker([circle[i]], {
         seed: seed * 100 + i * 9.7,
         yaw,
         homeYaw: yaw,
@@ -180,6 +209,7 @@ function visitors(walkways, places, k, enlist) {
     const chance = (door.seed * 91.7) % 1
     if (door.shop && door.edge > 2.6 && (door.seed * 31.3) % 1 < 0.2)
       chattingFriends(
+        places,
         door.x + ',' + door.z,
         point(door, Math.min(1.5, door.edge - 1.2), 1.9),
         door.seed,
@@ -268,7 +298,7 @@ function parkPeople(places, k, enlist) {
       { x: plaza.x, z: plaza.z, dx: Math.sin(plaza.seed * 6), dz: -Math.cos(plaza.seed * 6) },
       plaza.radius - 1.3,
     )
-    chattingFriends(plaza.x + ',' + plaza.z, spot, plaza.seed, lawn, enlist)
+    chattingFriends(places, plaza.x + ',' + plaza.z, spot, plaza.seed, lawn, enlist)
     if (plaza.kind !== 'gym') continue
     for (const dx of [-2.4, 2.4])
       enlist(`gym:${plaza.x},${plaza.z}:${dx}`, () =>
@@ -356,15 +386,22 @@ function streetsBeside(network, spot) {
   return [...nearest.values()].map(({ s }) => s)
 }
 
-function childrenWithBall(walkways, { x, z, streets }, enlist) {
+const gameTrack = ([from, to]) =>
+  Array.from({ length: 11 }, (_, i) => ({ x: lerp(from.x, to.x, i / 10), z: lerp(from.z, to.z, i / 10) }))
+
+function childrenWithBall(places, walkways, { x, z, streets }, enlist) {
   for (const s of streets) {
     const spot = { x, z }
     const side = Math.sign(across(s, spot)) || 1
     if (!walkways.at(s, side)) continue
     const middle = clamp(along(s, spot), 9, s.length - 9)
     for (const [i, shift] of [-4.5, 4.5].entries()) {
-      const ends = [-2.5, 2.5].map((t) => point(s, middle + shift + t, side * (s.width + 1.4)))
-      enlist(`ball:${s.x},${s.z}:${side}:${i}`, () =>
+      const id = `ball:${s.x},${s.z}:${side}:${i}`
+      const track = openSpot(places, id, (nudge) =>
+        gameTrack([-2.5, 2.5].map((t) => point(s, middle + shift + nudge * Math.sign(shift) + t, side * (s.width + 1.4)))))
+      if (!track) continue
+      const ends = [track[0], track.at(-1)]
+      enlist(id, () =>
         walker(ends, {
           seed: (Math.abs(ends[0].x * 1.3 + ends[0].z) + i * 13.7) % 100,
           child: true,
@@ -379,7 +416,9 @@ function childrenWithBall(walkways, { x, z, streets }, enlist) {
   }
 }
 
-const residentTraits = ({ seed, child, playsBall, senior, runner, dog, stride, look, female, age }) => ({
+const residentTraits = ({ seed, child, playsBall, senior, runner, dog, stride, tread, look, female, age, speed }) => ({
+  tread,
+  velocity: Math.min(speed, 1.5),
   playsBall,
   female,
   age,
@@ -397,7 +436,7 @@ const farewell = 190
 const sight = 126
 
 export function crowd(network, places, stops = [], playgrounds = []) {
-  const walkways = sidewalkNetwork(network)
+  const walkways = sidewalkNetwork(network, places?.channel)
   const playAreas = playgrounds.map(toPoint)
   const members = new Map()
   const gone = new Set()
@@ -427,7 +466,7 @@ export function crowd(network, places, stops = [], playgrounds = []) {
         for (const area of playAreas) {
           if (distance(car, area) > farewell) continue
           area.streets ??= streetsBeside(network, area)
-          childrenWithBall(walkways, area, enlist)
+          childrenWithBall(places, walkways, area, enlist)
         }
       started = true
       return [...members.values()]
