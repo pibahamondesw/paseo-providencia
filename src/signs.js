@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { humpHeight, point } from './rules.js'
 
-const symbols = ['stop', 'yield', 'bump', 'cross', 20, 30, 40, 50, 60, 70, 'bus']
+const symbols = ['stop', 'yield', 'bump', 'cross', 20, 30, 40, 50, 60, 70]
 export function signTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 256 * symbols.length
@@ -29,22 +29,7 @@ export function signTexture() {
     ctx.font = '900 72px Arial'
     const red = '#db1623',
       ink = '#141b21'
-    if (type === 'bus') {
-      ctx.fillStyle = 'white'
-      ctx.fillRect(-105, -126, 210, 252)
-      ctx.fillStyle = '#184376'
-      ctx.fillRect(-96, -118, 192, 171)
-      ctx.fillStyle = 'white'
-      ctx.fillRect(-64, -94, 128, 104)
-      ctx.fillRect(-54, 8, 23, 18)
-      ctx.fillRect(31, 8, 23, 18)
-      ctx.fillStyle = ink
-      ctx.fillRect(-53, -79, 106, 52)
-      ctx.fillRect(-52, -16, 19, 12)
-      ctx.fillRect(33, -16, 19, 12)
-      ctx.font = '900 35px Arial'
-      ctx.fillText('PARADA', 0, 90)
-    } else if (type === 'stop') {
+    if (type === 'stop') {
       shape(8, 127, Math.PI / 8, red, 'white', 9)
       ctx.fillStyle = 'white'
       ctx.fillText('PARE', 0, 6, 199)
@@ -52,10 +37,6 @@ export function signTexture() {
       ctx.translate(0, 26)
       ctx.scale(1, 0.79)
       shape(3, 142, 0, 'white', red, 23)
-      ctx.fillStyle = ink
-      ctx.font = 'bold 29px Arial'
-      ctx.fillText('CEDA EL', 0, -30)
-      ctx.fillText('PASO', 0, 1)
     } else if (type === 'cross' || type === 'bump') {
       shape(4, 122, 0, '#ffcd24', ink, 9)
       ctx.strokeStyle = ctx.fillStyle = ink
@@ -103,6 +84,15 @@ export function panel(batch, m, offset, t, type) {
   batch.uv.splice(-8, 8, l, 0, r, 0, r, 1, l, 1)
 }
 
+export const signFace = {
+  key: () => 'one sided sign',
+  compile(shader) {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif(!gl_FrontFacing)diffuseColor.rgb=vec3(.33,.35,.36);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(!gl_FrontFacing)totalEmissiveRadiance=vec3(0.);')
+  },
+}
+
 export function signalHeads(m) {
   const heads = [[m.post, 3.7, -1.65]]
   if (m.width > 5) heads.push([m.oneWay ? 0 : 2.3, 5.72, -1.65])
@@ -117,7 +107,7 @@ export function paintControl(b, panels, sign, m) {
     b.block(x, y, z, width, height, depth, color, m.yaw)
   }
   const pole = 0x37434a,
-    black = 0x202632,
+    galvanized = 0x9aa0a1,
     white = 0xfffae6
   const post = m.post
   if (m.type === 'bump') {
@@ -136,7 +126,7 @@ export function paintControl(b, panels, sign, m) {
           b.face(p(a, r), p(d, r), p(d, o), p(a, o), color)
         }
       }
-    block(-9, post, 0, 0.095, 2.66, 0.095, pole)
+    block(-9, post, 0, 0.07, 3.1, 0.07, galvanized)
     panel(panels, m, post, -9, 'bump')
     return
   }
@@ -155,7 +145,6 @@ export function paintControl(b, panels, sign, m) {
   if (m.type === 'light') {
     for(const {x,z,shared,side} of m.pedestrians??[]){
       if(!shared)b.block(x,0,z,.11,2.98,.11,pole)
-      b.block(x+m.dz*side*.23,2.05,z-m.dx*side*.23,.26,.89,.48,black,m.yaw)
     }
     for (const [o, h, t] of signalHeads(m)) {
       if (h > 5) {
@@ -165,10 +154,6 @@ export function paintControl(b, panels, sign, m) {
         block(t, o, 0, 0.155, t < 0 && w > 5 ? 6.58 : m.crossStreet && o === post ? 5.55 : 4.55, 0.155, pole)
         block(t, o, 0, 0.28, 0.62, 0.28, pole)
       }
-      block(t, o, h - 0.78, 0.65, 1.56, 0.31, black)
-      block(t - 0.17, o, h - 0.74, 0.58, 1.48, 0.035, white)
-      block(t - 0.2, o, h - 0.7, 0.52, 1.4, 0.04, black)
-      for (const lamp of [-0.45, 0, 0.45]) block(t - 0.31, o, h + lamp + 0.19, 0.41, 0.036, 0.23, black)
     }
     const p = point(m, -1.65, post)
     if (m.crossStreet) {
@@ -176,17 +161,11 @@ export function paintControl(b, panels, sign, m) {
       sign(m.crossStreet, p.x, p.z, 5.27)
     }
   } else {
-    block(-1.65, post, 0, 0.095, 2.77, 0.095, pole)
+    block(-1.65, post, 0, 0.07, 3.14, 0.07, galvanized)
     panel(panels, m, post, -1.65, m.type)
-    if (m.crossStreet) {
-      const p = point(m, -1.65, post)
-      block(-1.65, post, 2.7, 0.095, 1.36, 0.095, pole)
-      sign(m.s, p.x, p.z, 3.42)
-      sign(m.crossStreet, p.x, p.z, 3.91)
-    }
   }
   if (m.postLimit) {
-    block(-30, m.postLimit, 0, 0.1, 2.66, 0.1, pole)
+    block(-30, m.postLimit, 0, 0.07, 3.1, 0.07, galvanized)
     panel(panels, m, m.postLimit, -30, m.limit)
   }
 }

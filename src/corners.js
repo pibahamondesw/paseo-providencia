@@ -1,4 +1,7 @@
+import { asphaltTone, roadTone } from './paving.js'
 import { pavement } from './terrain.js'
+import { cornerTone } from './curbs.js'
+
 export function roundCorners(segments, closest) {
   const nodes = new Map()
   for (const s of segments) {
@@ -64,43 +67,47 @@ export function pavementDepth(network, p) {
   return { near, nx: near.rx / near.distance, nz: near.rz / near.distance, depth: near.edge }
 }
 
-export function paintCorner({ x, z, cx, cz, radius, a, b }, batch, asphalt) {
+export function paintCorner(curve, batch, asphalt) {
+  const { x, z, cx, cz, radius, a, b } = curve
+  const painted = cornerTone(curve)
   const at = (t, r, y) => {
     const dx = a.dz * (1 - t) - b.dz * t,
       dz = -a.dx * (1 - t) + b.dx * t
     const scale = r / Math.hypot(dx, dz)
     return [cx + dx * scale, y, cz + dz * scale]
   }
+  const tone = roadTone(a.s) === roadTone(b.s) ? roadTone(a.s) : asphaltTone
+  const level = tone === asphaltTone ? -0.004 : -0.011
   for (let i = 0; i < 12; i++) {
     const t = i / 12,
       u = (i + 1) / 12
-    asphalt.face([x, -0.004, z], at(u, radius, -0.004), at(t, radius, -0.004), null, 0x757783, 1, 1, true)
+    asphalt.face([x, level, z], at(u, radius, level), at(t, radius, level), null, tone, 0, 0, true)
     batch.face(
       at(t, radius, -0.055),
       at(u, radius, -0.055),
       at(u, radius, pavement),
       at(t, radius, pavement),
-      0xb6a696,
+      painted ?? 0xa09c93,
     )
     batch.face(
       at(t, radius - 0.3, pavement),
       at(u, radius - 0.3, pavement),
       [cx, pavement, cz],
       null,
-      0xd9ccba,
+      0xb3aea3,
       1,
       1,
       true,
     )
     for (const [inner, outer, y, color] of [
-      [-0.3, 0, pavement, 0xfff3d9],
-      [0.125, 0.235, 0.011, 0xece2c8],
+      [-0.3, 0, pavement, painted ?? 0xb9b5ab],
+      [0, 0.36, 0.003, 0x8b8880],
     ]) {
       batch.face(
-        at(t, radius + inner, y),
-        at(u, radius + inner, y),
-        at(u, radius + outer, y),
         at(t, radius + outer, y),
+        at(u, radius + outer, y),
+        at(u, radius + inner, y),
+        at(t, radius + inner, y),
         color,
         1,
         1,

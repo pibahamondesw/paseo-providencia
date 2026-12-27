@@ -1,6 +1,7 @@
 import { chooseContinuation } from './junctions.js'
 import { along, across, point, distance } from './rules.js'
 import { clamp } from './drive.js'
+import { stopPole } from './stop-signs.js'
 
 export function busStops(network, routes, locations) {
   const edges = Map.groupBy(routes, (e) => e.s)
@@ -50,7 +51,7 @@ export function stopDistance(bus, dt) {
   return Infinity
 }
 
-export function shelter(batch, panels, stop, paintSign) {
+export function shelter(batch, stop) {
   const ink = 0x243648,
     red = 0xd63732
   const box = (t, o, y, w, h, l, color) => {
@@ -67,8 +68,7 @@ export function shelter(batch, panels, stop, paintSign) {
     box(side * 1.45, 0.53, 0.12, 0.33, 0.48, 0.12, ink)
     box(side * 2.37, 0.05, 2.36, 1.75, 0.14, 0.12, ink)
   }
-  box(3.34, -0.91, 0.12, 0.11, 2.98, 0.11, ink)
-  paintSign(panels, stop, -0.91, 3.34, 'bus')
+  box(stopPole.t, stopPole.o, 0.12, 0.07, 3.12, 0.07, 0x2a2d30)
   for (const t of [-4.8, -2.4, 0, 2.4, 4.8])
     batch.strip(stop, t - 0.79, t + 0.79, -2.26, 0.16, 0.023, 0xffbc38)
 }

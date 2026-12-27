@@ -318,6 +318,37 @@ function liftSignalsFromLinks(routes, controls, place) {
   }
 }
 
+function namePlates(network, edge, mark, other) {
+  if (!edge.s.name) return null
+  for (const t of [0.9, 1.6, -3.4]) {
+    const offset = roadside(network, mark, t, (p) => distance(p, point(mark, -1.65, mark.post)) > 1.2)
+    if (offset === null) continue
+    const post = { ...point(mark, t, offset), other }
+    edge.s.streetSigns.push(post)
+    return post
+  }
+  return null
+}
+
+const surveyedSignals = [
+  [-251.3, 1685.3, 'Av. Antonio Varas'],
+  [-239.8, 1694.5, 'Vasconia'],
+]
+
+function placeSurveyedSignals(network, routes, controls, place) {
+  for (const [x, z, name] of surveyedSignals) {
+    const p = { x, z }
+    const edge = routes
+      .filter((e) => e.s.name === name && Math.abs(across(e, p)) < 1.5 && along(e, p) >= -0.5 && along(e, p) <= e.length + 0.5)
+      .sort((a, b) => Math.abs(across(a, p)) - Math.abs(across(b, p)))[0]
+    const leader = edge && controls.find((m) => m.type === 'light' && m.s.name === 'Av. Antonio Varas' && distance(m, p) < 45)
+    if (!leader) continue
+    const known = controls.find((m) => m.type === 'exit' && distance(m, p) < 2.5)
+    const mark = place(edge, edge.to, point(edge, along(edge, p)), 'light', leader.axis, leader.offset, '', false)
+    if (mark) Object.assign(mark, { follows: leader, paint: !known })
+  }
+}
+
 export function streetRules(network, marks = {}) {
   const { nodes, routes } = streetGraph(network.segments)
   const rings = roundabouts(network.segments)
@@ -403,8 +434,9 @@ export function streetRules(network, marks = {}) {
       const type = control || (incoming ? 'cross' : 'exit')
       const mark = place(e, e.to, pos, type, axis, offset, other.s.name, paint)
       if (mark && type !== 'exit' && other.s.name && e.s.name !== other.s.name) {
-        mark.crossStreet = other.s
-        if (e.s.name) signed = true
+        if (type === 'light') mark.crossStreet = other.s
+        const plates = type === 'light' ? mark : namePlates(network, e, mark, other.s)
+        if (e.s.name && plates) signed = true
       }
     }
     if (signed) continue
@@ -470,6 +502,15 @@ export function streetRules(network, marks = {}) {
   }
   liftSignalsFromLinks(routes, controls, place)
   synchronize(controls)
+  placeSurveyedSignals(network, routes, controls, place)
+  for (const m of controls) {
+    if (!m.follows) continue
+    const { period, offset, axis } = m.follows
+    m.period = period
+    for (const other of controls)
+      if (other.type === 'light' && !other.follows && other !== m.follows && distance(other, m) < 30 && Math.abs(dot(other, m.follows)) < 0.72)
+        Object.assign(other, { period, offset, axis: 1 - axis })
+  }
   const cells = new Map()
   for (const item of controls) {
     const k = key(item.x, item.z)

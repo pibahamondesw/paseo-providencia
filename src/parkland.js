@@ -37,7 +37,7 @@ export function pond(batch, { path, jets, grand }, random) {
     [-125.4, 1451.7, 0.45],
     [-139.2, 1463.6, 0.6],
   ])
-    batch.leaves(x, 0.38, z, r, 0x8a8378, random)
+    batch.boulder(x, 0.38, z, r, 0x8a8378, random)
 }
 
 export function court(batch, { path, centre }) {
@@ -117,19 +117,6 @@ export function schoolPortal(batch, frame) {
   flag(0.95, 8.4, 1.8, 0.6, 0xf7f7f4)
   flag(0.95, 7.8, 1.8, 0.6, 0xc9252b)
   flag(0.36, 8.4, 0.62, 0.6, 0x22438f, 0.05)
-}
-
-export function globeLamp(batch, lights, pool, { x, z }) {
-  const iron = 0x1f2a27
-  batch.block(x, 0.1, z, 0.3, 0.5, 0.3, iron)
-  batch.block(x, 0.6, z, 0.11, 2.9, 0.11, iron)
-  batch.block(x, 3.35, z, 1, 0.07, 0.07, iron)
-  for (const side of [-1, 1]) {
-    lights.block(x + side * 0.45, 3.42, z, 0.3, 0.32, 0.3, 0xfff6dd)
-    lights.block(x + side * 0.45, 3.47, z, 0.38, 0.22, 0.22, 0xfff6dd)
-    lights.block(x + side * 0.45, 3.47, z, 0.22, 0.22, 0.38, 0xfff6dd)
-  }
-  pool.face([x - 5, 0.17, z + 5], [x + 5, 0.17, z + 5], [x + 5, 0.17, z - 5], [x - 5, 0.17, z - 5], 0xffc77f)
 }
 
 export const finishes = {

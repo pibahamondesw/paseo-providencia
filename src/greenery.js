@@ -1,6 +1,7 @@
 import { drawTree } from './trees.js'
 import { point } from './rules.js'
-import { court, globeLamp, pergola, pond, schoolPortal } from './parkland.js'
+import { drawParkLamp } from './lampposts.js'
+import { court, pergola, pond, schoolPortal } from './parkland.js'
 
 const sand = 0xdcc8a0,
   steel = 0x35505a,
@@ -75,14 +76,6 @@ function flowerbed(batch, { x, z, seed }, random) {
     const height = 0.2 + random() * 0.2
     batch.leaves(u, 0.15 + height, v, 0.115, i % 4 ? color : 0xfff3d0, random)
   }
-}
-
-function parkLamp(batch, lights, pool, { x, z }) {
-  batch.block(x, 0.1, z, 0.1, 3.2, 0.1, 0x2c4038)
-  batch.block(x, 0.1, z, 0.24, 0.35, 0.24, 0x2c4038)
-  lights.block(x, 3.3, z, 0.3, 0.36, 0.3, 0xfff0bd)
-  batch.block(x, 3.66, z, 0.42, 0.07, 0.42, 0x2c4038)
-  pool.face([x - 5, 0.17, z + 5], [x + 5, 0.17, z + 5], [x + 5, 0.17, z - 5], [x - 5, 0.17, z - 5], 0xffc77f)
 }
 
 function cylinder(batch, x, z, radius, y, height, color, top = color) {
@@ -235,7 +228,7 @@ export function drawGarden(garden, batches, random) {
         random,
       )
   garden.flowers.forEach((bed) => flowerbed(detail, bed, random))
-  garden.lamps.forEach((lamp) => (lamp.globes ? globeLamp : parkLamp)(solid, lights, pool, lamp))
+  garden.lamps.forEach((lamp) => drawParkLamp({ solid, lights, pool }, lamp))
   garden.ponds?.forEach((item) => pond(solid, item, random))
   garden.courts?.forEach((item) => court(solid, item))
   garden.pergolas?.forEach((item) => pergola(solid, item))
