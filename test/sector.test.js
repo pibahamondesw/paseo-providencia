@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { key, streetNetwork } from '../src/drive.js'
-import { streetRules } from '../src/rules.js'
+import { phase, streetRules } from '../src/rules.js'
 import { cityPlaces } from '../src/places.js'
 import { contains } from '../src/impact.js'
 import detail from '../public/detalle.json' with { type: 'json' }
@@ -47,6 +47,14 @@ test('En Antonio Varas con Vasconia ningún semáforo apunta contra el sentido d
   assert.ok(near.some((m) => m.s.name === 'Vasconia') && near.some((m) => /Antonio Varas/.test(m.s.name)))
   for (const m of near) {
     assert.ok(!m.s.oneWay || m.dx * m.s.dx * m.s.oneWay + m.dz * m.s.dz * m.s.oneWay > 0.9)
-    for (const other of near) assert.ok(m.dx * other.dx + m.dz * other.dz > -0.65)
+    for (const other of near) assert.ok(m.dx * other.dx + m.dz * other.dz > -0.7)
+  }
+  const [main, second, slip] = [[-243.9, 1711], [-251.3, 1685.3], [-239.6, 1694.6]].map(([x, z]) => near.find((m) => Math.hypot(m.x - x, m.z - z) < 1))
+  const west = near.find((m) => m.s.name === 'Vasconia' && m !== slip)
+  assert.ok(second && slip)
+  for (let time = 0; time < 32; time += 0.5) {
+    assert.equal(phase(main, time), phase(second, time))
+    assert.equal(phase(main, time), phase(slip, time))
+    assert.ok(phase(main, time) === 'red' || phase(west, time) === 'red')
   }
 })

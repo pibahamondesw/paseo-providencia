@@ -1,23 +1,37 @@
 import { shelter } from './transit.js'
-import { elevation, pavement, bridge } from './terrain.js'
+import { elevation, pavement, bridge, crossesRiver } from './terrain.js'
 import { storefronts } from './storefront.js'
 import { paintCorner } from './corners.js'
+import { facadeFor, facadeTexture, layerOf, storeysPerLayer } from './facades.js'
+import { atlasSize, paintVitrines } from './vitrines.js'
+import { ledges, pitchedRoof } from './roofline.js'
+import { characterOf } from './character.js'
+import { civicFront, civicLook, isTemple, stainedWindows, templeFront, templeLook } from './civic.js'
+import { civicWall, rentWalls, streetWalls, tenantsBeside } from './tenancy.js'
+import { signLedger } from './signboards.js'
+import { overheadCables, paveRoad, asphaltTone, roadTone, stormDrain, wearRoad } from './paving.js'
+import { placeStopSigns, stopSignMaterial } from './stop-signs.js'
+import { drawBends, drawSidewalk, markSurface } from './curbs.js'
 import * as T from 'three'
-import { paintControl, panel, signTexture } from './signs.js'
+import { paintControl, signFace, signTexture } from './signs.js'
 import { drawTree } from './trees.js'
 import { drawGarden, flatQuad } from './greenery.js'
 import {
   airConditioner,
   drawEntrance,
+  groundBays,
+  groundFloor,
+  isHouseShop,
   publicEntrance,
-  storefrontStyle,
-  paintInteriors,
   shopWindows,
-  weatherWall,
 } from './frontage.js'
+import { storefrontStyle } from './brands.js'
 import { finishedWall, finishes, rooftop } from './parkland.js'
 import { drawStation } from './forecourt.js'
 import { key, randomSource } from './drive.js'
+import { applySurface, glazedSurface, groundSurface, vitrineSurface } from './surfaces.js'
+import { downpour, wetness, windowClock } from './atmosphere.js'
+import { foliageMaterial, sprayLeaves } from './foliage.js'
 
 function texture(size, draw) {
   const canvas = document.createElement('canvas')
@@ -26,116 +40,18 @@ function texture(size, draw) {
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.wrapS = map.wrapT = T.RepeatWrapping
-  map.anisotropy = 4
+  map.anisotropy = 8
   return map
 }
 
-function windowLights(glass) {
-  return texture(512, (c) => {
-    const rand = randomSource(glass ? 941 : 283)
-    c.fillStyle = '#000'
-    c.fillRect(0, 0, 512, 512)
-    const m = glass ? 4 : 18
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 4; j++) {
-        const x = i * 128,
-          y = j * 128
-        const glow = c.createLinearGradient(x, y, x, y + 128)
-        glow.addColorStop(0, rand() < 0.75 ? '#ffd389' : '#8bd5ff')
-        glow.addColorStop(1, '#402431')
-        c.fillStyle = glow
-        c.fillRect(x + m, y + m + 14, 128 - 2 * m, 112 - 2 * m)
-        c.fillStyle = '#121422'
-        c.fillRect(x + 62, y + m + 8, 4, 118 - 2 * m)
-      }
-  })
-}
-
-const windowClock = { value: 0 }
-const puddles = { wet: { value: 0 }, sheen: { value: new T.Color() } }
-
-function rainSoaked(shader) {
-  Object.assign(shader.uniforms, puddles)
-  shader.vertexShader =
-    'varying vec3 soaked;varying float upward;\n' +
-    shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      '#include <begin_vertex>\nsoaked=(modelMatrix*vec4(position,1.)).xyz;upward=normal.y;',
-    )
-  shader.fragmentShader =
-    `varying vec3 soaked;varying float upward;uniform float wet;uniform vec3 sheen;
-    float spot(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
-    float lagoon(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(spot(i),spot(i+vec2(1,0)),f.x),mix(spot(i+vec2(0,1)),spot(i+vec2(1,1)),f.x),f.y);}
-    ` +
-    shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `if(wet>.01 && upward>.5 && soaked.y<900.){
-        vec3 sight=normalize(cameraPosition-soaked);
-        float puddle=smoothstep(.46,.8,lagoon(soaked.xz*.23)*.7+lagoon(soaked.xz*.9)*.3);
-        vec2 cell=floor(soaked.xz/26.);
-        vec2 uv=(fract(soaked.xz/26.)-.5)*26.;
-        float depth=step(.68,abs(sin(dot(cell,vec2(12.31,54.7)))))*smoothstep(0.,.18,1.-dot(uv*uv,vec2(1./14.,1./6.)));
-        puddle=max(puddle,depth);
-        float mirror=pow(1.-max(0.,sight.y),5.)*(.3+.5*puddle)+puddle*.14;
-        outgoingLight=mix(outgoingLight*(1.-.42*wet),sheen+vec3(.09,.13,.2)*depth,clamp(mirror*wet*.75+depth*wet*.32,0.,.82));
-      }
-      #include <opaque_fragment>`,
-    )
-}
-
-function lightWindowsIndividually(material) {
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.windowClock = windowClock
-    shader.fragmentShader =
-      `uniform float windowClock;
-      float windowHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-      ` +
-      shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-      vec2 pane=floor(vEmissiveMapUv*4.0);
-      float habit=windowHash(pane);
-      float change=floor(windowClock/(24.0+habit*50.0)+habit*9.0);
-      totalEmissiveRadiance*=step(.6,windowHash(pane+change*3.17));`,
-      )
-  }
-}
-
-function facade(glass) {
-  return texture(512, (c) => {
-    const random = randomSource(845)
-    c.fillStyle = '#fffcf6'
-    c.fillRect(0, 0, 512, 512)
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 4; j++) {
-        const x = i * 128,
-          y = j * 128
-        c.fillStyle = '#d7d1cc'
-        c.fillRect(x, y, 128, 3)
-        c.fillStyle = '#b9b5ac'
-        c.fillRect(x, y + 23, 128, 2)
-        const m = glass ? 3 : 18
-        const g = c.createLinearGradient(0, y, 0, y + 128)
-        g.addColorStop(0, '#354757')
-        g.addColorStop(1, ['#7097aa', '#b6d9dd', '#93adba', '#687d8c'][Math.floor(random() * 4)])
-        c.fillStyle = g
-        c.fillRect(x + m, y + m + 8, 128 - 2 * m, 118 - 2 * m)
-        c.fillStyle = '#293944'
-        c.fillRect(x + m, y + m + 8, 128 - 2 * m, 6)
-        if (random() < 0.45) {
-          c.fillStyle = '#ebebddab'
-          c.fillRect(x + m, y + m + 8, 128 - 2 * m, random() * 52 + 5)
-        }
-        c.fillStyle = '#f1ebdcb3'
-        c.fillRect(x + 62, y + m + 8, 4, 118 - 2 * m)
-        if (!glass) {
-          c.fillStyle = '#c3b9ae'
-          c.fillRect(x + 14, y + 109, 100, 7)
-          c.fillStyle = 'white'
-          c.fillRect(x + 12, y + 105, 104, 5)
-        }
-      }
-  })
+function vitrineTexture() {
+  const canvas = document.createElement('canvas')
+  Object.assign(canvas, atlasSize)
+  paintVitrines(canvas.getContext('2d'), randomSource(617))
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 8
+  return map
 }
 
 const sphere = new T.IcosahedronGeometry(1, 0).attributes.position
@@ -211,6 +127,11 @@ class Batch {
   }
 
   leaves(x, y, z, r, color, random) {
+    if (this.foliage && r >= 0.3) sprayLeaves(this.foliage, x, y, z, r, color, random() * 6)
+    else this.boulder(x, y, z, r, color, random)
+  }
+
+  boulder(x, y, z, r, color, random) {
     const a = random() * 6,
       dx = Math.cos(a) * r,
       dz = Math.sin(a) * r
@@ -337,52 +258,44 @@ export function signAtlas(roads) {
   return { map, place }
 }
 
-function street(s, network, b, asphalt, random, sign, panels, lights, pool, places) {
+const sidewalkTone = 0xb3aea3,
+  roadPaint = 0xe6e3d9
+
+function street(s, network, b, asphalt, detail, random, sign, panels, lights, pool, places) {
   const { length, width, lanes, dx, dz } = s
-  b.strip(s, -0.2, length + 0.2, 0, 2 * width + 6.8, -0.045, 0xd9ccba)
-  b.disk(s.x, s.z, width + 3.4, -0.046, 0xd9ccba)
+  b.strip(s, -0.2, length + 0.2, 0, 2 * width + 6.8, -0.045, sidewalkTone)
+  b.disk(s.x, s.z, width + 3.4, -0.046, sidewalkTone)
   b.strip(s, 0, length, 0, 2 * width + 0.58, -0.027, 0x96918c)
   bridge(b, s, places.channel, network)
-  for (const item of places.furniture(s)) {
+  const furniture = places.furniture(s)
+  if (!crossesRiver(s, places.channel)) overheadCables(detail, s, furniture.filter((item) => item.kind === 'lamp'))
+  for (const item of furniture) {
     if (item.kind === 'lamp') lamp(b, s, item.x, item.z, item.side, lights, pool)
     else if (item.kind === 'tree') drawTree(b, item, random)
   }
-  for (let i = 0; i < length; i += 9)
-    asphalt.strip(s, i - 0.01, Math.min(length, i + 9) + 0.01, 0, 2 * width, 0, 0x757783)
   for (const [x, z] of [
     [s.x, s.z],
     [s.u, s.v],
   ])
-    b.disk(x, z, width, -0.009, 0x686b74)
+    {
+    asphalt.disk(x, z, width, roadTone(s) === asphaltTone ? -0.009 : -0.016, roadTone(s))
+    asphalt.uv.fill(0, -16 * 6)
+  }
   const cross = (t, o = 0) =>
     network.closest(s.x + dx * t - dz * o, s.z + dz * t + dx * o, s, true)?.edge ?? 100
+  const wear = (t) => Math.min(1, Math.max(0, cross(Math.min(length, Math.max(0, t))) / 8))
+  paveRoad(asphalt, s, wear)
+  wearRoad({ asphalt, detail }, s, cross, random)
   for (const corner of s.corners) if (corner.draw) paintCorner(corner.curve, b, asphalt)
+  const lawnAt = (p) => places.isGreen(p) && meadow(places.vegetation(p.x, p.z))
   for (const side of [-1, 1]) {
     const corners = s.corners.filter((c) => c.side === side)
     const start = corners.find((c) => c.start)?.trim ?? 0
     const stop = length - (corners.find((c) => !c.start)?.trim ?? 0)
-    for (let t = start; t < stop; t += 2) {
-      const end = Math.min(stop, t + 2)
-      const offset = side * (width - 0.18)
-      if (cross((t + end) / 2, offset) < 0.1) continue
-      b.strip(s, t, end, offset, 0.11, 0.011, 0xece2c8)
-      const mid = (t + end) / 2
-      const outer = side * (width + 3.35)
-      if (cross(mid, outer) < 1 || cross(t, side * width) < 0 || cross(end, side * width) < 0) continue
-      const at = (d, o, h) => [
-        s.x + dx * d - dz * side * (width + o),
-        h,
-        s.z + dz * d + dx * side * (width + o),
-      ]
-      const face = (o, color) =>
-        b.face(at(t, o, -0.095), at(end, o, -0.095), at(end, o, pavement), at(t, o, pavement), color)
-      face(0, 0xb6a696)
-      face(3.35, 0xc7b8a7)
-      b.strip(s, t, end, side * (width + 0.14), 0.28, pavement, 0xffefd4)
-      b.strip(s, t, end, side * (width + 1.815), 3.07, pavement, 0xd9ccba)
-      b.strip(s, t, t + 0.026, side * (width + 1.81), 3.06, pavement + 0.004, 0xada698)
-    }
+    if (stop - start > 16 && cross(start + 4, side * width) > 1) stormDrain(detail, s, start + 4, side)
+    drawSidewalk(b, s, side, { start, stop, edgeOf: cross, lawnAt })
   }
+  drawBends(b, s, (px, pz) => network.closest(px, pz, null, true)?.edge ?? 100)
   for (let j = 1; j < lanes; j++) {
     const offset = j * s.laneWidth - width
     const divider = !s.oneWay && j === Math.floor(lanes / 2)
@@ -401,11 +314,12 @@ function street(s, network, b, asphalt, random, sign, panels, lights, pool, plac
         offset,
         divider ? 0.18 : 0.145,
         0.014,
-        divider ? 0xffdc70 : 0xfff6da,
+        roadPaint,
       )
+      markSurface(b, 'paint', 1, t, t + paintLength)
     }
   }
-  for (const stop of s.stops ?? []) shelter(b, panels, stop, panel)
+  for (const stop of s.stops ?? []) shelter(b, stop)
   for (const post of s.streetSigns) {
     b.block(post.x, 0, post.z, 0.09, 3.02, 0.09, 0x303135)
     sign(s, post.x, post.z, 2.39)
@@ -414,9 +328,132 @@ function street(s, network, b, asphalt, random, sign, panels, lights, pool, plac
   for (const m of s.marks) paintControl(b, panels, sign, m)
 }
 
-const walls = [0xffedd5, 0xf9ede4, 0xf4d5ad, 0xe69d79, 0xe9e3dc, 0xd1e1dd, 0xf5bf92, 0xfff9ea]
-function building({ height, path: points, roof: roofTone, finish: finishName }, entrance, network, batches, random, sign) {
-  const { solid: b, detail, windows, glass, lights } = batches
+const balustrades = [0x5f6a6e, 0xd9d4c8, 0x8fa3a8, 0x3c4246, 0xc9b79c]
+
+function chooseLayer(batch, style, shift) {
+  for (let n = batch.uv.length - 8; n < batch.uv.length; n += 2) {
+    batch.uv[n] += shift
+    batch.uv[n + 1] += storeysPerLayer * layerOf(style)
+  }
+}
+
+function machineRoom(b, faces, roof, h) {
+  const size = ([i, j, k]) => Math.abs((roof[j][0] - roof[i][0]) * (roof[k][2] - roof[i][2]) - (roof[k][0] - roof[i][0]) * (roof[j][2] - roof[i][2]))
+  const largest = faces.reduce((best, face) => (size(face) > size(best) ? face : best))
+  const [x, z] = [0, 2].map((axis) => largest.reduce((sum, i) => sum + roof[i][axis] / 3, 0))
+  const [p, q] = largest.map((i) => roof[i])
+  const yaw = Math.atan2(q[2] - p[2], q[0] - p[0])
+  b.block(x, h, z, 4.2, 2.7, 3.4, 0xb4afa5, yaw)
+  b.block(x, h + 2.7, z, 4.6, 0.16, 3.8, 0x8d897f, yaw)
+  b.block(x + 1, h + 2.86, z, 1.5, 1.3, 1.5, 0x9ba3a6, yaw)
+}
+
+function spreadFacade(batch, style, { from, to, y, top, bays, rows, start, shift, tone }, at) {
+  batch.face(at(to, y), at(from, y), at(from, top), at(to, top), tone)
+  const low = start / 4,
+    high = (start + rows) / 4
+  batch.uv.splice(-8, 8, 0, low, bays / 4, low, bays / 4, high, 0, high)
+  chooseLayer(batch, style, shift / 4)
+}
+
+function balconies(b, wall, { bays, floors, floorAt, tone, seed }) {
+  const { at, w } = wall
+  const wide = w / bays,
+    run = bays >= 5 ? 2 : 1,
+    open = seed % 2 < 1
+  for (let i = seed % 3 < 1 ? 0 : 1; i + run <= bays; i += run + 1)
+    for (let floor = 1; floor < floors; floor++) {
+      const y = floorAt(floor)
+      const [p, q] = [i * wide + 0.15, (i + run) * wide - 0.15]
+      const out = 1.15,
+        rail = open ? 0.35 : 0.95
+      b.face(at(q, y - 0.1, out), at(p, y - 0.1, out), at(p, y + rail, out), at(q, y + rail, out), tone)
+      b.face(at(p, y - 0.1, 0), at(q, y - 0.1, 0), at(q, y - 0.1, out), at(p, y - 0.1, out), 0xa39d92)
+      b.face(at(p, y + 0.06, 0), at(q, y + 0.06, 0), at(q, y + 0.06, out), at(p, y + 0.06, out), 0x9a8f82)
+      for (const end of [p, q]) b.face(at(end, y - 0.1, 0), at(end, y - 0.1, out), at(end, y + rail, out), at(end, y + rail, 0), tone)
+      if (open) b.face(at(q, y + 0.92, out), at(p, y + 0.92, out), at(p, y + 0.98, out), at(q, y + 0.98, out), 0x3c4246)
+    }
+}
+
+function section(wall, start, width) {
+  const [x, , z] = wall.at(start + width / 2, 0)
+  return { ...wall, x, z, w: width, width, at: (t, y, out = 0) => wall.at(t + start, y, out) }
+}
+
+function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt, h, shift, seed, entrance, sign, shopping, avenue, civic, edge, tenants = [] }, random) {
+  const { solid, windows, glass } = batches
+  const { at, w } = wall
+  const batch = style === 'glass' ? glass : windows
+  let bays = Math.max(1, Math.round(w / 3))
+  if (entrance && !sign && bays % 2 === 0) bays += w / 3 > bays ? 1 : -1
+  const shownWindow = (centre) => (_, from, to, i) =>
+    spreadFacade(batch, style, { from: from + centre.w / 2, to: to + centre.w / 2, y: 0, top: storey, bays: 1, rows: 1, start: 0, shift: shift + i, tone }, (t, y) => centre.at(t, y, 0.02))
+  const shopFront = (part, renters) =>
+    shopWindows(batches, part, random, renters, avenue ? null : (from, to, i) => shownWindow(part)(null, from, to, i))
+  const upper = (from, to, start, rows, y, top, count, first = 0) =>
+    spreadFacade(batch, style, { from, to, y, top, bays: count, rows, start, shift: shift + first, tone }, at)
+  if (sign || shopping || civic) {
+    solid.face(at(w, 0), at(0, 0), at(0, storey), at(w, storey), tone)
+    if (sign || civic) {
+      const front = civic
+        ? civicFront(batches, wall, { civic, look: { style, tone, trim }, edge, h, seed, signs: batches.signs })
+        : publicEntrance(batches, entrance, sign)
+      if (!civic) batches.signs.add(sign, entrance, front)
+      const spare = (w - front.width) / 2
+      if (spare > (tenants.length ? 1.8 : 2.4))
+        for (const start of [0, w - spare]) {
+          const beside = section(wall, start, spare)
+          if (shopping) shopFront(beside, tenantsBeside(tenants, start, spare, w))
+          else
+            groundFloor(batches, beside, {
+              style, tone, storey, shift, seed,
+              bays: groundBays(Math.max(1, Math.round(spare / 3))),
+              shownBy: shownWindow(beside),
+            })
+        }
+    } else shopFront(wall, tenants)
+  } else {
+    const garage = floors <= 2 && w > 8 && seed % 1 < 0.35
+    groundFloor(batches, wall, {
+      style,
+      tone,
+      storey,
+      shift,
+      seed,
+      bays: groundBays(bays, { door: entrance ? (bays - 1) / 2 : null, garage, side: seed % 2 < 1 ? 1 : -1 }),
+      shownBy: (_, from, to, i) => upper(from + w / 2, to + w / 2, 0, 1, 0, storey, 1, i),
+    })
+    if (entrance) drawEntrance(batches, entrance)
+  }
+  if (floors > 1) upper(0, w, 1, floors - 1, storey, h, bays)
+  ledges(solid, wall, { style, h, trim, floors, floorAt })
+  if (style !== 'glass' && floors > 2) airConditioner(batches, wall, { floors, floorAt, bays }, random)
+  if (['balcony', 'ribbon', 'brick'].includes(style) && w > 6 && floors > 2 && seed % 1 < 0.75)
+    balconies(solid, wall, { bays, floors, floorAt, tone: balustrades[Math.floor(seed * 11) % balustrades.length], seed })
+}
+
+const terracedLot = 11
+
+function terraces(batches, wall, options, random) {
+  const { w, at, x, z } = wall
+  const { tenants } = options
+  const count = Math.max(1, 2 * Math.round((w / terracedLot - 1) / 2) + 1)
+  const size = w / count
+  for (let k = 0; k < count; k++) {
+    const lot = section(wall, k * size, size)
+    const owner = k === (count - 1) / 2
+    const middle = (k + 0.5) * size - w / 2
+    const renter = owner && options.sign ? null : tenants.find(({ t }) => Math.abs(t - middle) <= size / 2)
+    const look = owner ? options : { ...options, ...characterOf({ x, z }, options.floors, random), entrance: null, sign: null }
+    const trading = renter && { entrance: { ...lot, edge: options.edge, wide: size, seed: renter.sign.seed, building: options.house }, sign: renter.sign }
+    streetWall(batches, lot, { ...look, ...trading, tenants: [], shopping: false, shift: options.shift + k * 7, seed: options.seed + k * 3.71 }, random)
+    if (k) batches.solid.face(at(k * size + 0.06, 0, 0.1), at(k * size - 0.06, 0, 0.1), at(k * size - 0.06, options.h + 0.3, 0.1), at(k * size + 0.06, options.h + 0.3, 0.1), 0xb5aea1)
+  }
+}
+
+function building(house, entrance, network, batches, random, sign, tenants) {
+  const { height, path: points, roof: roofTone, finish: finishName } = house
+  const { solid: b, windows, glass } = batches
   const pos = points.map(([x, z]) => new T.Vector2(x, z))
   const area = Math.abs(T.ShapeUtils.area(pos))
   if (area < 38) return
@@ -426,14 +463,23 @@ function building({ height, path: points, roof: roofTone, finish: finishName }, 
     62,
     Math.max(1, Math.round(height / 3.2) || Math.floor(1.7 + random() * Math.min(8, area / 80))),
   )
-  const modern = floors >= 5 && random() < 0.42
-  const h = finish?.floors ? floors * 3.2 : Math.max(3.3, height || floors * 3.3)
-  const color = modern ? 0xcaedff : walls[Math.floor(random() * walls.length)]
+  const lookSeed = Math.abs(pos[0].x * 0.317 + pos[0].y * 0.131) % 1
+  const civic = finish ? null : house.civic
+  const temple = isTemple(civic)
+  const character = { ...characterOf({ x: pos[0].x, z: pos[0].y }, floors, random), ...(civic && !temple ? civicLook(civic, lookSeed) : null) }
+  const { style, tone } = character
+  const h = finish?.floors ? floors * 3.2 : Math.max(character.historic && floors === 1 ? 4.3 : 3.3, temple ? 5.4 : 0, height || floors * 3.3)
   const faces = T.ShapeUtils.triangulateShape(pos, [])
   const roof = pos.map((p) => [p.x, h, p.y])
   const tower = Math.floor(random() * 60)
   for (const [a, c, d] of faces) b.face(roof[a], roof[d], roof[c], null, finish?.roof ?? roofTone ?? 0xbcb6ae)
   if (finish) rooftop(batches, pos, h, finish)
+  else if (floors >= 5 && area > 130) machineRoom(b, faces, roof, h)
+  else if (floors <= 3 && !sign && !character.historic) pitchedRoof(windows, pos, h, { area, seed: tower + (random() * 1), dark: character.slate })
+  const shopStorey = 3.32
+  const walls = streetWalls(pos, network)
+  const rented = rentWalls(walls, tenants)
+  const civicIndex = civic && (civic[0] || temple) ? civicWall(walls, entrance) : undefined
   for (let i = 0; i < pos.length; i++) {
     const a = pos[i],
       d = pos[(i + 1) % pos.length]
@@ -443,94 +489,44 @@ function building({ height, path: points, roof: roofTone, finish: finishName }, 
     if (!w) continue
     const x = (a.x + d.x) / 2,
       z = (a.y + d.y) / 2
-    const wall = { x, z, dx: dz, dz: -dx, width: w, yaw: Math.atan2(dz, dx) }
     const pt = (p, y, offset = 0) => [p.x + dz * offset, y, p.y - dx * offset]
-    if (finish) {
-      finishedWall(batches, { a, d, pt, w, h, floors, seed: tower + i * 3 }, finish)
-      if (entrance && Math.hypot(entrance.x - x, entrance.z - z) < 0.05) drawEntrance(b, detail, lights, entrance)
+    const front = entrance && Math.hypot(entrance.x - x, entrance.z - z) < 0.05
+    if (temple) {
+      const place = { x, z, dx: dz, dz: -dx, w, width: w, yaw: Math.atan2(dz, dx), at: (t, y, out = 0) => [a.x + dx * t + dz * out, y, a.y + dz * t - dx * out] }
+      const look = templeLook(civic, lookSeed)
+      const details = { civic, look, edge: walls[i].near?.edge ?? 9, h, signs: batches.signs }
+      spreadFacade(windows, look.brick ? 'brickwork' : 'blind', { from: 0, to: w, y: 0, top: h, bays: Math.max(1, Math.round(w / 3)), rows: floors, start: 0, shift: tower + i * 3, tone: look.tone }, place.at)
+      ledges(b, place, { style: 'temple', h, trim: look.trim, floors: 1 })
+      if (i === civicIndex) templeFront(batches, place, details)
+      else if (w > 5) stainedWindows(batches, place, details)
       continue
     }
-    const side = (batch, y, top, tone, o = 0, u = 1, v = 1) =>
-      batch.face(pt(d, y, o), pt(a, y, o), pt(a, top, o), pt(d, top, o), tone, u, v)
-    const near = network.closest(x, z, null, true)
-    const front = entrance && Math.hypot(entrance.x - x, entrance.z - z) < 0.05
-    const named = front && sign
-    const shop = named || (near && near.edge < 10 && w > 6 && floors >= 2 && near.s.lanes >= 3)
-    const floor = shop ? 3.3 : 0
-    const lots = !named && !shop && !modern && floors <= 3 && near && near.edge < 16 && w > 14
-    if (lots) rowHouses(batches, { a, d, pt, w, h, floors, tower: tower + i * 3, front: front && entrance }, random)
-    else {
-      side(
-        modern ? glass : windows,
-        floor,
-        h,
-        color,
-        0,
-        Math.max(1, Math.round(w / 3)) / 4,
-        (floors - (shop ? 1 : 0)) / 4,
-      )
-      const panes = modern ? glass : windows
-      for (let n = panes.uv.length - 8; n < panes.uv.length; n += 2) panes.uv[n] += tower + i * 3
+    if (finish) {
+      finishedWall(batches, { a, d, pt, w, h, floors, seed: tower + i * 3 }, finish)
+      if (front) drawEntrance(batches, entrance)
+      continue
     }
-    side(b, h - 0.32, h + 0.08, 0xfff4e6, 0.075)
-    if (named) {
-      side(b, 0, 3.3, 0xd6d3c8)
-      sign.board = publicEntrance(batches, entrance, sign)
-    } else if (shop) {
-      side(b, 0, 3.3, 0x364f5b)
-      shopWindows(batches, wall, random)
-      const style = random()
-      const awning = [0xc95b40, 0x277970, 0xf4be4f, 0x2a536b][Math.floor(random() * 4)]
-      side(b, 2.43, 2.76, awning, 1)
-      side(b, 2.75, 3.26, 0xffefd8, 0.04)
-      const count = style < 0.55 ? Math.ceil(w / 0.51) : 0
-      if (!count) b.face(pt(a, 3.06), pt(d, 3.06), pt(d, 2.76, 1), pt(a, 2.76, 1), awning)
-      for (let k = 0; k < count; k++) {
-        const p = a.clone().lerp(d, k / count),
-          q = a.clone().lerp(d, (k + 1) / count)
-        b.face(pt(p, 3.06), pt(q, 3.06), pt(q, 2.76, 1), pt(p, 2.76, 1), k % 2 ? awning : 0xfff4d5)
-      }
-    } else if (near && near.edge < 16) weatherWall(detail, wall, random)
-    if (near && near.edge < 22 && w > 3 && floors > 2 && !modern) airConditioner(detail, wall, floors, random)
-    if (front && !named) drawEntrance(b, detail, lights, entrance)
-    if (!named && !modern && w > 6 && floors > 2 && random() < 0.54) {
-      for (let f = 1; f < floors; f++) {
-        const y = (f * h) / floors
-        side(b, y, y + 0.28, 0xfff4e4, 0.72)
-        side(b, y + 0.28, y + 0.92, 0x748f98, 0.68)
-        b.face(pt(a, y, 0.72), pt(d, y, 0.72), pt(d, y), pt(a, y), 0xb6a294)
-      }
+    const at = (t, y, out = 0) => [a.x + dx * t + dz * out, y, a.y + dz * t - dx * out]
+    const wall = { x, z, dx: dz, dz: -dx, w, width: w, yaw: Math.atan2(dz, dx), at }
+    const { near } = walls[i]
+    const seed = tower + i * 3 + ((Math.abs(x * 3.17 + z * 1.31) % 1) + 1) / 2
+    const official = i === civicIndex ? civic : null
+    if (!(near && near.edge < 26) && !official) {
+      const bare = floors >= 3 && (tower + i) % 5 < 3 && style !== 'glass'
+      const count = Math.max(1, Math.round(w / 3))
+      spreadFacade(style === 'glass' ? glass : windows, bare ? 'blind' : style, { from: 0, to: w, y: 0, top: h, bays: count, rows: floors, start: 0, shift: tower + i * 3, tone }, at)
+      ledges(b, wall, { style, h, trim: character.trim, floors: 1 })
+      continue
     }
-  }
-}
-
-const doorTones = [0x6b4a33, 0x8a5a3c, 0x3f4b45, 0x7a2f2a, 0x2f3d52]
-function rowHouses({ solid: b, windows }, { a, d, pt, w, h, floors, tower, front }, random) {
-  const count = Math.max(2, Math.round(w / (8 + random() * 4)))
-  const face = (batch, p, q, y, top, tone, o = 0, u = 1, v = 1) =>
-    batch.face(pt(q, y, o), pt(p, y, o), pt(p, top, o), pt(q, top, o), tone, u, v)
-  const middle = Math.floor(count / 2)
-  for (let k = 0; k < count; k++) {
-    const p = a.clone().lerp(d, k / count),
-      q = a.clone().lerp(d, (k + 1) / count)
-    const size = w / count
-    const tone = walls[Math.floor(random() * walls.length)]
-    const raised = random() < 0.45 ? 0.25 + random() * 0.8 : 0
-    face(windows, p, q, 0, h, tone, 0, Math.max(1, Math.round(size / 3)) / 4, floors / 4)
-    for (let n = windows.uv.length - 8; n < windows.uv.length; n += 2) windows.uv[n] += tower + k * 7
-    if (raised) face(b, p, q, h, h + raised, tone)
-    if (k) {
-      const left = a.clone().lerp(d, k / count - 0.15 / w),
-        right = a.clone().lerp(d, k / count + 0.15 / w)
-      face(b, left, right, 0, h + 0.1, 0xeee5d6, 0.12)
-    }
-    if (front && k === middle) continue
-    const garage = size > 9 && random() < 0.4
-    const at = 0.2 + random() * 0.6,
-      half = (garage ? 1.3 : 0.5) / size
-    const from = p.clone().lerp(q, Math.max(0.05, at - half)),
-      to = p.clone().lerp(q, Math.min(0.95, at + half))
-    face(b, from, to, 0, garage ? 2.3 : 2.15, garage ? 0x5d6369 : doorTones[Math.floor(random() * doorTones.length)], 0.05)
+    const named = front && !official ? sign : null
+    const renters = rented.get(i)?.filter((tenant) => tenant.sign !== named) ?? []
+    const avenue = near.edge < 10 && w > 6 && floors >= 2 && near.s.lanes >= 3
+    const shopping = (avenue && !house.institution && !['school', 'hospital', 'church', 'police', 'fire', 'theatre'].includes(civic?.[1])) || renters.length > 0
+    const storey = (named && !isHouseShop(entrance, named)) || shopping || official ? Math.min(shopStorey, h) : h / floors
+    const floorAt = (floor) => storey + ((floor - 1) * (h - storey)) / Math.max(1, floors - 1)
+    const options = { ...character, floors, storey, floorAt, h, shift: tower + i * 3, seed, entrance: front ? entrance : null, sign: named, shopping, avenue, civic: official, edge: near.edge, tenants: renters, house }
+    if (floors <= 3 && !avenue && !civic && near.edge < 16 && w > terracedLot * 1.6 && !house.institution) terraces(batches, wall, options, random)
+    else streetWall(batches, wall, options, random)
   }
 }
 
@@ -646,31 +642,12 @@ function parapet(batch, { path: [[ax, az], [bx, bz]] }) {
   batch.block((ax + bx) / 2, 0.85, (az + bz) / 2, 0.46, 0.1, length + 0.06, 0xe4d3b5, yaw)
 }
 
-const signSlots = 24
-
-function shopSigns(entries) {
-  const canvas = document.createElement('canvas')
-  canvas.width = 512
-  canvas.height = 1024
-  const c = canvas.getContext('2d')
-  const step = 1024 / signSlots
-  entries.forEach(({ name, colors, seed }, i) => {
-    const [back, ink] = colors.map((hex) => '#' + hex.toString(16).padStart(6, '0'))
-    c.fillStyle = back
-    c.fillRect(0, i * step, 512, step)
-    c.fillStyle = ink
-    c.textAlign = 'center'
-    c.textBaseline = 'middle'
-    c.font = `${Math.floor(seed * 10) % 2 ? '800' : '700'} ${Math.floor(step * 0.66)}px ${['Georgia', 'Arial', '"Trebuchet MS"', 'Arial'][Math.floor(seed * 30) % 4]}`
-    c.fillText(name, 256, (i + 0.54) * step, 486)
-  })
-  const map = new T.CanvasTexture(canvas)
-  map.colorSpace = T.SRGBColorSpace
-  map.anisotropy = 4
-  return new T.MeshLambertMaterial({ map, emissiveMap: map, emissive: 0 })
+function dressed(place, seed = Math.abs(place.x * 0.731 + place.z * 0.417) % 1) {
+  const sign = { name: place.name, kind: place.kind, seed, place }
+  return { ...sign, colors: storefrontStyle(sign) }
 }
 
-export function city(scene, data, network, places) {
+export function city(scene, data, network, places, detail) {
   const shops = storefronts(scene, network)
   const cells = new Map(),
     active = new Map()
@@ -683,15 +660,6 @@ export function city(scene, data, network, places) {
   for (const block of data.blocks) add(...block[0], 'blocks', block)
   for (const park of data.parks) add(...park[0], 'green', park)
   const material = (map) => new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, map })
-  const noise = texture(512, (c) => {
-    const image = c.createImageData(512, 512)
-    const rand = randomSource(67)
-    for (let i = 0; i < image.data.length; i += 4) {
-      const value = 209 + 46 * rand()
-      image.data.set([value, value, value, 255], i)
-    }
-    c.putImageData(image, 0, 0)
-  })
   const signs = signAtlas(data.roads)
   const pool = new T.MeshBasicMaterial({
     map: texture(128, (c) => {
@@ -707,34 +675,49 @@ export function city(scene, data, network, places) {
     blending: T.AdditiveBlending,
     opacity: 0.28,
   })
+  const facades = { value: facadeTexture() }
+  const symbols = signTexture()
   const materials = [
     material(null),
-    material(noise),
-    material(facade(false)),
-    material(facade(true)),
-    new T.MeshBasicMaterial({ map: signs.map, alphaTest: 0.4, side: T.FrontSide }),
-    new T.MeshBasicMaterial({ map: signTexture(), alphaTest: 0.45, side: T.DoubleSide }),
+    material(null),
+    material(null),
+    material(null),
+    new T.MeshLambertMaterial({ map: signs.map, emissiveMap: signs.map, emissive: 0x3a3a3a, alphaTest: 0.4, side: T.FrontSide }),
+    applySurface(new T.MeshLambertMaterial({ map: symbols, emissiveMap: symbols, emissive: 0x3a3a3a, alphaTest: 0.45, side: T.DoubleSide }), signFace),
     new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
     pool,
   ]
-  materials[0].onBeforeCompile = materials[1].onBeforeCompile = rainSoaked
+  applySurface(materials[0], groundSurface('mixed'))
+  applySurface(materials[1], groundSurface('asphalt'))
   for (const index of [2, 3]) {
-    materials[index].emissiveMap = windowLights(index === 3)
-    lightWindowsIndividually(materials[index])
+    applySurface(materials[index], glazedSurface(facades, index === 3 ? 0.42 : 0.22))
   }
-  const interior = material(texture(1024, (c) => paintInteriors(c, 1024)))
+  const interior = applySurface(material(vitrineTexture()), vitrineSurface)
   interior.emissiveMap = interior.map
-  materials.push(interior, material(null))
+  materials.push(interior, material(null), foliageMaterial())
+  function addStopSigns(group, stops) {
+    if (!stops.length) return
+    const boards = new Batch()
+    placeStopSigns(boards, stops)
+    const known = stops.map(({ ref }) => {
+      const [name = '', number = '', routes = []] = detail?.stops?.[ref] ?? []
+      return { ref, name, number, routes }
+    })
+    const mesh = boards.mesh(stopSignMaterial(known))
+    mesh.userData.ownMaterial = true
+    group.add(mesh)
+  }
   function generate(k) {
     const random = randomSource(k)
     const batches = materials.map(() => new Batch())
     const [solid, road, windows, glass] = batches
     solid.season=season
+    solid.foliage = batches[9].foliage = batches[10]
     const { streets, green, blocks, land: tiles } = cells.get(k)
     for (const [a, b, c, d, color] of tiles) solid.face(a, b, c, d, color, 1, 1, a[1] === c[1])
     const sign = signs.place.bind(null, batches[4])
     for (const s of streets)
-      street(s, network, solid, road, random, sign, batches[5], batches[6], batches[7], places)
+      street(s, network, solid, road, batches[9], random, sign, batches[5], batches[6], batches[7], places)
     const layers = {
       solid,
       detail: batches[9],
@@ -744,24 +727,14 @@ export function city(scene, data, network, places) {
       pool: batches[7],
       interiors: batches[8],
     }
-    const named = [],
-      boards = new Batch()
+    layers.signs = signLedger(new Batch())
     for (const house of places.houseOf(k)) {
       if (house.landmark) continue
       const door = places.entrance(house)
-      const place =
-        door && named.length < signSlots && (door.edge < 12 || house.institution) ? places.signOf(door) : null
-      const sign = place && { name: place.name, kind: place.kind, seed: door.seed }
-      if (sign) sign.colors = storefrontStyle(sign)
-      building(house, door, network, layers, random, sign)
-      if (!sign?.board) continue
-      const i = named.push(sign) - 1
-      const { half, y, out } = sign.board
-      const at = (o, h) => [door.x + door.dx * out - door.dz * o, h, door.z + door.dz * out + door.dx * o]
-      boards.face(at(half, y), at(-half, y), at(-half, y + 0.52), at(half, y + 0.52), 0xffffff)
-      const top = 1 - i / signSlots,
-        low = 1 - (i + 1) / signSlots
-      boards.uv.splice(-8, 8, 0, low, 1, low, 1, top, 0, top)
+      const place = door && (door.edge < 12 || house.institution) ? places.signOf(door) : null
+      const tenants = places.tenants(house).map((shop) => dressed(shop))
+      const sign = place && (tenants.find((shop) => shop.place === place) ?? dressed(place, door.seed))
+      building(house, door, network, layers, random, sign, tenants)
     }
     for (const home of places.driveways(k))
       flatQuad(solid, home, -2.5, home.reach + 0.1, 0, 2.7, pavement + 0.012, 0xb9b0a4)
@@ -775,15 +748,13 @@ export function city(scene, data, network, places) {
       land(park, solid, 0.11, meadow(places.vegetation(x, z)))
     }
     const group = new T.Group()
-    if (named.length) {
-      const mesh = boards.mesh(shopSigns(named))
-      mesh.userData.sign = true
-      group.add(mesh)
-    }
+    addStopSigns(group, streets.flatMap((s) => s.stops ?? []))
+    const signage = layers.signs.mesh()
+    if (signage) group.add(signage)
     batches.forEach((batch, i) => {
       if (!batch.indices.length) return
       const mesh = batch.mesh(materials[i])
-      mesh.castShadow = i !== 1 && i < 6
+      mesh.castShadow = (i !== 1 && i < 6) || i === 10
       mesh.userData.detail = i === 9
       group.add(mesh)
     })
@@ -802,7 +773,7 @@ export function city(scene, data, network, places) {
       scene.remove(group)
       group.children.forEach((child) => {
         child.geometry.dispose()
-        if (!child.userData.sign) return
+        if (!child.userData.sign && !child.userData.ownMaterial) return
         child.material.map.dispose()
         child.material.dispose()
       })
@@ -819,13 +790,13 @@ export function city(scene, data, network, places) {
     shops.update({ x, z }, dark)
     pool.visible = dark > 0.05
     pool.opacity = 0.75 * dark
-    puddles.wet.value = wet
-    puddles.sheen.value.copy(scene.fog.color)
+    wetness.value = wet
+    downpour.value = weather.rain ?? 0
     for (const index of [2, 3]) materials[index].emissive.setScalar(dark)
     interior.emissive.setRGB(0.09 + 0.6 * dark, 0.08 + 0.49 * dark, 0.07 + 0.3 * dark)
     for (const group of active.values())
       for (const mesh of group.children)
-        if (mesh.userData.sign) mesh.material.emissive.setScalar(0.08 + dark * 0.62)
+        if (mesh.userData.sign) mesh.material.emissive.setScalar(0.04 + dark * 0.66)
     windowClock.value = weather.wind??0
     const center = key(x, z)
     if (center === last) return

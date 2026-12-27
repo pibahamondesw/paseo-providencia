@@ -39,7 +39,7 @@ test('Incluso un cruce sin semÃ¡foro tiene un poste con ambos nombres fuera de l
   assert.ok(network.closest(post.x, post.z, null, true).edge > 0.35)
 })
 
-test('Cada par de placas comparte el poste, sigue ambos ejes y deja libre la seÃ±al', () => {
+test('Las placas con nombres comparten poste solo con los semÃ¡foros', () => {
   for (const type of ['light', 'stop', 'yield', 'cross']) {
     const plates = []
     const m = {
@@ -59,6 +59,10 @@ test('Cada par de placas comparte el poste, sigue ambos ejes y deja libre la seÃ
       (s, x, z, y) => plates.push({ s, x, z, y }),
       m,
     )
+    if (type !== 'light') {
+      assert.equal(plates.length, 0)
+      continue
+    }
     assert.deepEqual(
       plates.map((p) => p.s),
       [m.s, m.crossStreet],
@@ -66,7 +70,7 @@ test('Cada par de placas comparte el poste, sigue ambos ejes y deja libre la seÃ
     assert.equal(plates[0].x, plates[1].x)
     assert.equal(plates[0].z, plates[1].z)
     assert.ok(plates[1].y - plates[0].y > 0.46)
-    assert.ok(plates[0].y - 0.23 > (type === 'light' ? 4.48 : 3.12))
+    assert.ok(plates[0].y - 0.23 > 4.48)
   }
 })
 

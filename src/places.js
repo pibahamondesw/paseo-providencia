@@ -77,15 +77,16 @@ function pathCrossing(i, j) {
   return { x, z }
 }
 
-export const metroSize = { halfLength: 2.7, halfWidth: 1.05 }
+export const metroSize = { halfLength: 2.7, halfWidth: 1.05, depth: 2.7 }
+const clearOfWalkers = 2.65
 
-function metroEntrance(network, p, station, ref) {
+function metroEntrance(network, p, station, ref, margin) {
   const near = network.closest(p.x, p.z, null, true)
   if (!near) return null
   const s = near.s
   const offset = across(s, p)
   const side = Math.sign(offset) || 1
-  const curb = Math.max(metroSize.halfWidth + 0.5, Math.abs(offset) - s.width)
+  const curb = Math.max(margin, Math.abs(offset) - s.width)
   const center = point(s, along(s, p), side * (s.width + curb))
   const heading = hash(p.x, p.z) < 0.5 ? 1 : -1
   const frame = { ...center, dx: s.dx * heading, dz: s.dz * heading }
@@ -133,6 +134,7 @@ export function cityPlaces(data, network, detail = null) {
       house,
       landmark: detail && replacedBuildings.has(index),
       institution: detail?.institutions?.[index],
+      civic: detail?.civic?.[index],
       finish: detail?.sector?.finishes[index],
       roof: detail && parseInt(detail.roofs.palette[parseInt(detail.roofs.data[index], 12)], 16),
     }
@@ -187,8 +189,10 @@ export function cityPlaces(data, network, detail = null) {
   const subway = spatialIndex(),
     subwayEntrances = []
   for (const [x, z, station, ref] of detail?.metro ?? []) {
-    const entrance = metroEntrance(network, { x, z }, station, ref)
-    if (!entrance || inBuilding(entrance, 1.1)) continue
+    const entrance = [clearOfWalkers, metroSize.halfWidth + 0.5]
+      .map((margin) => metroEntrance(network, { x, z }, station, ref, margin))
+      .find((candidate) => candidate && !inBuilding(candidate, 1.1))
+    if (!entrance) continue
     subway.add(entrance.walls, entrance)
     subwayEntrances.push(entrance)
   }
@@ -208,6 +212,8 @@ export function cityPlaces(data, network, detail = null) {
     }
     return clearance - overhang
   }
+
+  const isGreen = ({ x, z }) => greens.at(key(x, z)).some((path) => contains(path, { x, z }))
 
   function isOpenGreen(x, z, margin) {
     if (streetEdge(x, z) < sidewalkWidth + margin || channel.distance(x, z) < 23 + margin) return false
@@ -344,6 +350,7 @@ export function cityPlaces(data, network, detail = null) {
         door.building.landmark ||
         onForecourt(point(door, 4), 1) ||
         door.shop ||
+        door.building.civic?.[0] ||
         door.edge < 8.2 ||
         door.building.height > 16 ||
         door.seed > 0.6
@@ -376,9 +383,11 @@ export function cityPlaces(data, network, detail = null) {
   const fenceTones = [0xf1e6d2, 0xe0c9a6, 0xd9d4cb, 0xc98f6d, 0xeee8dc, 0xb7c2b5]
   const lotMargin = 0.13
   const lotWidth = (seed) => 8 + (seed % 1) * 4
+  const fencedKinds = ['school', 'embassy', 'church', 'university']
+  const opensToStreet = (building) => (!!building.civic?.[0] && !fencedKinds.includes(building.civic[1])) || tenants(building).length > 1
   const frontage = memo((door) => {
     const { building, s } = door
-    if (building.institution || sector?.encloses(door) || building.landmark || door.shop) return null
+    if (building.institution || sector?.encloses(door) || building.landmark || door.shop || opensToStreet(building) || (door.edge < 12 && signOf(door))) return null
     const yard = door.edge - sidewalkWidth
     if (yard < 1.3 || yard > 14) return null
     const side = Math.sign(across(s, door)) || 1
@@ -698,22 +707,28 @@ export function cityPlaces(data, network, detail = null) {
       ),
     })[plaza.kind]
 
+  const tenantReach = 14
+  const landlord = memo((sign) => {
+    let best
+    for (const k of cellsTouching([[sign.x - tenantReach, sign.z - tenantReach], [sign.x + tenantReach, sign.z + tenantReach]]))
+      for (const house of houses.at(k)) {
+        const depth = house.landmark ? 0 : penetration(house, sign, tenantReach)?.depth ?? 0
+        if (depth > (best?.depth ?? 0)) best = { house, depth }
+      }
+    return best?.house ?? null
+  })
+  const tenants = memo((house) => {
+    const { west, east, north, south } = boundingBox(house)
+    const around = cellsTouching([[west - tenantReach, north - tenantReach], [east + tenantReach, south + tenantReach]])
+    return [...new Set(around.flatMap((k) => signs.at(k)))].filter((sign) => landlord(sign) === house)
+  })
+
   const signOf = memo((door) => {
     if (door.building.institution) {
       const [name, kind] = door.building.institution
       return { name, kind }
     }
-    let best
-    for (const k of cellsTouching([
-      [door.x - 26, door.z - 26],
-      [door.x + 26, door.z + 26],
-    ]))
-      for (const sign of signs.at(k)) {
-        const d = distance(sign, door)
-        if (d < (best?.d ?? 26) && (sign.owner ?? door) === door) best = { sign, d }
-      }
-    if (best) best.sign.owner = door
-    return best?.sign ?? null
+    return tenants(door.building).reduce((best, sign) => (distance(sign, door) < (best ? distance(best, door) : 26) ? sign : best), null)
   })
 
   const stationSolids = spatialIndex()
@@ -793,7 +808,9 @@ export function cityPlaces(data, network, detail = null) {
     channel,
     reserved, schools, shops:detail?.shops,
     vegetation,
+    isGreen,
     signOf,
+    tenants,
     furniture,
     stations,
     entrance,
