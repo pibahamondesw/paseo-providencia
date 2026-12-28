@@ -1,5 +1,17 @@
+import { circuits, murals } from './murals.js'
+
 const km = (meters) => meters / 1000
 const rushHour = (hour) => (hour >= 7.5 && hour < 9) || (hour >= 18 && hour < 20)
+
+const seenOf = (stats, list) => list.filter(({ id }) => stats.murals.includes(id)).length
+
+const muralTrophies = [
+  ...Object.entries(circuits).map(([circuit, { name, where }]) => {
+    const list = murals.filter((mural) => mural.circuit === circuit)
+    return { id: `murals-${circuit}`, name, description: `Encuentra los murales de ${where}`, goal: list.length, progress: (s) => seenOf(s, list) }
+  }),
+  { id: 'murals', name: 'Museo a cielo abierto', description: 'Encuentra todos los murales. Algunos solo se ven mirando a los lados o hacia atrás', goal: murals.length, progress: (s) => seenOf(s, murals) },
+]
 
 export function catalog({ gameStations, dutyKinds, courses, topLevel }) {
   return [
@@ -112,6 +124,7 @@ export function catalog({ gameStations, dutyKinds, courses, topLevel }) {
       goal: 1,
       progress: (s) => Number(s.level >= topLevel),
     },
+    ...muralTrophies,
   ]
 }
 
@@ -130,6 +143,7 @@ const fresh = () => ({
   best: { clean: 0, rain: 0, rush: 0 },
   lastDrop: false,
   streets: [],
+  murals: [],
   level: 0,
 })
 
@@ -193,6 +207,10 @@ export function achievementTracker(list, saved = {}, onUnlock = () => {}) {
     raced({ index, penalty }) {
       add(stats.races, index)
       if (!penalty) stats.cleanRace = true
+      check()
+    },
+    spotted(mural) {
+      add(stats.murals, mural)
       check()
     },
     served(kind) {

@@ -37,6 +37,8 @@ import { stationSigns } from './forecourt.js'
 import { pesos } from './refuel.js'
 import { metroEntrances } from './metro.js'
 import { achievementTracker, catalog } from './achievements.js'
+import { murals } from './murals.js'
+import { muralSpotter } from './mural-spotter.js'
 import { stations, isLive } from './radio.js'
 import { courses } from './race.js'
 import { levels } from './practice.js'
@@ -328,6 +330,17 @@ async function start() {
   const reflect = mirrors(scene, vehicle)
   const light = landscape(scene, relief)
   const load = city(scene, data, network, places, detail)
+  const gaze = new T.Vector3()
+  const spotMurals = muralSpotter(places.hides, (mural) => {
+    input.celebrateMural(mural, progress.stats.murals.length + 1, murals.length)
+    progress.spotted(mural.id)
+    save()
+  })
+  const lookForMurals = (elapsed) => {
+    camera.getWorldDirection(gaze).setY(0).normalize()
+    const halfView = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect)
+    spotMurals({ x: car.x, z: car.z, dx: gaze.x, dz: gaze.z, halfView }, elapsed, progress.stats.murals)
+  }
   const farCity = skyline(scene, places.towers, load.facades)
   const showLandmarks = landmarks(scene, detail.art, network)
   namePlates(scene, places, elevation)
@@ -537,6 +550,7 @@ async function start() {
       duty.counted = duty.desk.completed
       progress.served(duty.desk.state.kind)
     }
+    if (view < 2 && !collection) lookForMurals(elapsed)
     const listening = input.listening()
     progress.drive({
       meters: Math.abs(car.speed) * elapsed,

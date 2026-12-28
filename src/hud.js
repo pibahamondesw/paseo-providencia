@@ -1,3 +1,4 @@
+import { captionOf } from './murals.js'
 import { directionsGuide } from './navigation.js'
 import { soundscape } from './sound.js'
 import { services } from './services.js'
@@ -483,14 +484,21 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
     clearTimeout(hideInstruction)
     hideInstruction=setTimeout(()=>instruction.hidden=true,2600)
   }
-  let hideTrophy
-  function celebrate(item){
-    const trophy=get('trophy')
-    get('trophyName').textContent=item.name
-    trophy.hidden=false
-    clearTimeout(hideTrophy)
-    hideTrophy=setTimeout(()=>trophy.hidden=true,4200)
+  const findings=[]
+  function showFinding(){
+    const [finding]=findings
+    get('trophy').hidden=!finding
+    if(!finding)return
+    get('trophyKind').textContent=finding.kind
+    get('trophyName').textContent=finding.name
+    setTimeout(()=>{findings.shift();showFinding()},4200)
   }
+  function announceFinding(kind,name){
+    findings.push({kind,name})
+    if(findings.length===1)showFinding()
+  }
+  const celebrate=(item)=>announceFinding('Logro desbloqueado',item.name)
+  const celebrateMural=(mural,found,total)=>announceFinding('Mural encontrado · '+found+' de '+total,captionOf(mural))
   function showTrophies(){
     const tracker=achievements()
     const done=tracker.list.filter(item=>tracker.unlocked[item.id]).length
@@ -821,7 +829,7 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
   return {
     keys,
     paused,
-    finish: openCourses,finishExam,outingChanged,celebrate,
+    finish: openCourses,finishExam,outingChanged,celebrate,celebrateMural,
     listening:()=>{
       const index=tuner.selectedIndex
       const audible=get('audio').getAttribute('aria-pressed')==='true'
