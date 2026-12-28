@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { key, randomSource } from './drive.js'
 import { pavement } from './terrain.js'
+import { muralMaterial, paintMural } from './mural-canvas.js'
+import { muralEnds, murals } from './murals.js'
 
 const go = 'M82 32 Q68 9 46 43 T61 79 Q76 78 82 55 L65 57 M122 29 C96 26 78 86 112 78 S150 28 122 29'
 const vegan = 'M14 106 L26 165 54 99 M84 105 L58 109 55 166 83 158 M55 136 L76 133 M133 112 C118 89 92 112 91 142 S121 171 130 132 L112 134 M134 164 L157 100 172 163 M144 141 L166 137 M183 165 L190 107 217 159 224 97'
@@ -181,10 +183,40 @@ function sueciaMural(Batch) {
   ]
 }
 
+const plinth = 0xf1efe9
+
+function muralPanel(Batch, mural) {
+  const { nx, nz, bottom, height, freestanding } = mural
+  const out = freestanding ? 0.16 : 0.13
+  const [[x, z], [u, v]] = muralEnds(mural)
+  const at = (px, pz, y) => [px + nx * out, y, pz + nz * out]
+  const low = freestanding ? pavement + bottom : bottom
+  const picture = new Batch()
+  picture.face(at(x, z, low), at(u, v, low), at(u, v, low + height), at(x, z, low + height), 0xffffff)
+  picture.uv.splice(-8, 8, 0, 0, 1, 0, 1, 1, 0, 1)
+  const mesh = picture.mesh(muralMaterial(new T.CanvasTexture(paintMural(mural.id))))
+  mesh.userData.ownMaterial = true
+  return mesh
+}
+
+function muralWall(Batch, { x, z, nx, nz, width, height, bottom }) {
+  const wall = new Batch()
+  const yaw = Math.atan2(-nx, nz)
+  wall.block(x, 0, z, width + 0.4, pavement + bottom + height + 0.12, 0.28, plinth, yaw)
+  wall.block(x, pavement + bottom + height + 0.12, z, width + 0.6, 0.12, 0.42, plinth, yaw)
+  for (const [u, v] of muralEnds({ x, z, nx, nz, width }, 0.4)) wall.block(u, 0, v, 0.6, bottom + height + 0.75, 0.6, plinth, yaw)
+  return wall.mesh(new T.MeshLambertMaterial({ vertexColors: true }))
+}
+
 export function wallArt() {
   let drawings
   return (group, pieces, Batch, cell) => {
     if (cell === key(suecia.x, suecia.z)) group.add(...sueciaMural(Batch))
+    for (const mural of murals) {
+      if (mural.photographed || cell !== key(mural.x, mural.z)) continue
+      if (mural.freestanding) group.add(muralWall(Batch, mural))
+      group.add(muralPanel(Batch, mural))
+    }
     const tags = new Batch()
     for (const piece of pieces) {
       const [[x, z], [u, v]] = piece.path

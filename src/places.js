@@ -11,6 +11,7 @@ import { reservedSpots } from './shops.js'
 import { surveyedSector } from './sector.js'
 import { stationAt } from './stations.js'
 import { isDealer, showroomAt } from './showrooms.js'
+import { freestandingMurals, muralEnds } from './murals.js'
 import { landmarkFootprints, replacedBuildings } from './landmarks.js'
 
 const sidewalkWidth = 3.35
@@ -802,6 +803,10 @@ export function cityPlaces(data, network, detail = null) {
   })
 
   const commercialSolids = spatialIndex()
+  for (const mural of freestandingMurals) {
+    const path = muralEnds(mural, 0.6)
+    commercialSolids.add(path, { kind: 'wall', path })
+  }
   for (const { solids } of stations)
     for (const solid of solids) commercialSolids.add(solid.path ?? [[solid.x, solid.z]], solid)
   const displayCars = []
@@ -915,6 +920,7 @@ export function cityPlaces(data, network, detail = null) {
     parkEntrance: sector?.entrance,
     houseOf: (k) => ownHouses(k),
     isInside: (p) => inBuilding(p),
+    hides: (p, y) => houses.at(key(p.x, p.z)).some((house) => house.height > y && penetration(house, p, 0.01)),
     isBlocked: (p, radius) => solidsNear(p, radius).some((solid) => penetration(solid, p, radius)),
     contain(car) {
       car.x = Math.min(bounds.east, Math.max(bounds.west, car.x))

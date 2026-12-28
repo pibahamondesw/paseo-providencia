@@ -32,6 +32,7 @@ import { drawShowroom } from './showrooms.js'
 import { key, randomSource } from './drive.js'
 import { applySurface, glazedSurface, groundSurface, vitrineSurface } from './surfaces.js'
 import { wallArt } from './wall-art.js'
+import { muralOn, paintsGroundFloor } from './murals.js'
 import { streetLighting } from './street-lighting.js'
 import { downpour, wetness, windowClock } from './atmosphere.js'
 import { foliageMaterial, sprayLeaves } from './foliage.js'
@@ -386,7 +387,7 @@ function section(wall, start, width) {
   return { ...wall, x, z, w: width, width, at: (t, y, out = 0) => wall.at(t + start, y, out) }
 }
 
-function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt, h, shift, seed, entrance, sign, shopping, avenue, civic, edge, tenants = [] }, random) {
+function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt, h, shift, seed, entrance, sign, shopping, avenue, civic, edge, mural, tenants = [] }, random) {
   const { solid, windows, glass } = batches
   const { at, w } = wall
   const batch = style === 'glass' ? glass : windows
@@ -436,7 +437,8 @@ function streetWall(batches, wall, { style, tone, trim, floors, storey, floorAt,
     if (entrance) drawEntrance(batches, entrance)
   }
   if (floors > 1) upper(0, w, 1, floors - 1, storey, h, bays)
-  ledges(solid, wall, { style, h, trim, floors, floorAt })
+  ledges(solid, wall, { style, h, trim, floors: mural ? 1 : floors, floorAt })
+  if (mural) return
   if (style !== 'glass' && floors > 2) airConditioner(batches, wall, { floors, floorAt, bays }, random)
   if (['balcony', 'ribbon', 'brick'].includes(style) && w > 6 && floors > 2 && seed % 1 < 0.75)
     balconies(solid, wall, { bays, floors, floorAt, tone: balustrades[Math.floor(seed * 11) % balustrades.length], seed })
@@ -492,7 +494,7 @@ function building(house, entrance, network, batches, random, sign, tenants) {
   else if (floors <= 3 && !sign && !entrance?.showroom && !character.historic) pitchedRoof(windows, pos, h, { area, seed: tower + (random() * 1), dark: character.slate })
   const shopStorey = 3.32
   const walls = streetWalls(pos, network)
-  const rented = rentWalls(walls, tenants)
+  const rented = rentWalls(walls.filter((wall) => !(wall && muralOn(wall) && paintsGroundFloor(muralOn(wall)))), tenants)
   const civicIndex = civic && (civic[0] || temple) ? civicWall(walls, entrance) : undefined
   for (let i = 0; i < pos.length; i++) {
     const a = pos[i],
@@ -522,6 +524,13 @@ function building(house, entrance, network, batches, random, sign, tenants) {
     }
     const at = (t, y, out = 0) => [a.x + dx * t + dz * out, y, a.y + dz * t - dx * out]
     const wall = { x, z, dx: dz, dz: -dx, w, width: w, yaw: Math.atan2(dz, dx), at }
+    const mural = muralOn(wall)
+    if (mural && paintsGroundFloor(mural)) {
+      spreadFacade(windows, 'blind', { from: 0, to: w, y: 0, top: h, bays: Math.max(1, Math.round(w / 3)), rows: floors, start: 0, shift: tower + i * 3, tone }, at)
+      ledges(b, wall, { style, h, trim: character.trim, floors: 1 })
+      if (front) drawEntrance(batches, entrance)
+      continue
+    }
     if (front && entrance.showroom) {
       spreadFacade(glass, 'glass', { from: 0, to: w, y: 0, top: h, bays: Math.ceil(w / 4), rows: floors, start: 0, shift: tower, tone: 0x8fa9b6 }, at)
       drawShowroom(batches, wall, entrance.showroom)
@@ -543,7 +552,7 @@ function building(house, entrance, network, batches, random, sign, tenants) {
     const shopping = (avenue && !house.institution && !['school', 'hospital', 'clinic', 'church', 'police', 'fire', 'theatre'].includes(civic?.[1])) || renters.length > 0
     const storey = (named && !isHouseShop(entrance, named)) || shopping || official ? Math.min(shopStorey, h) : h / floors
     const floorAt = (floor) => storey + ((floor - 1) * (h - storey)) / Math.max(1, floors - 1)
-    const options = { ...character, floors, storey, floorAt, h, shift: tower + i * 3, seed, entrance: front ? entrance : null, sign: named, shopping, avenue, civic: official, edge: near.edge, tenants: renters, house }
+    const options = { ...character, floors, storey, floorAt, h, shift: tower + i * 3, seed, entrance: front ? entrance : null, sign: named, shopping, avenue, civic: official, edge: near.edge, tenants: renters, house, mural }
     if (floors <= 3 && !avenue && !civic && near.edge < 16 && w > terracedLot * 1.6 && !house.institution) terraces(batches, wall, options, random)
     else streetWall(batches, wall, options, random)
   }
