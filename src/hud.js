@@ -1,3 +1,4 @@
+import { celebration, medal, trophyPaints } from './trophies.js'
 import { captionOf } from './murals.js'
 import { directionsGuide } from './navigation.js'
 import { soundscape } from './sound.js'
@@ -484,40 +485,55 @@ export function controls(car, reset, changeMode, records, { toggleFree, startDut
     clearTimeout(hideInstruction)
     hideInstruction=setTimeout(()=>instruction.hidden=true,2600)
   }
+  document.body.insertAdjacentHTML('beforeend',trophyPaints())
   const findings=[]
+  function present(panel,seconds){
+    panel.hidden=false
+    setTimeout(()=>{
+      panel.hidden=true
+      findings.shift()
+      showFinding()
+    },seconds*1000)
+  }
   function showFinding(){
-    const [finding]=findings
-    get('trophy').hidden=!finding
-    if(!finding)return
-    get('trophyKind').textContent=finding.kind
-    get('trophyName').textContent=finding.name
-    setTimeout(()=>{findings.shift();showFinding()},4200)
+    if(!findings.length)return
+    if(document.querySelector('dialog[open]'))document.addEventListener('close',showFinding,{capture:true,once:true})
+    else findings[0]()
   }
-  function announceFinding(kind,name){
-    findings.push({kind,name})
-    if(findings.length===1)showFinding()
+  function enqueue(finding){
+    findings.push(finding)
+    if(findings.length===1)queueMicrotask(showFinding)
   }
-  const celebrate=(item)=>announceFinding('Logro desbloqueado',item.name)
-  const celebrateMural=(mural,found,total)=>announceFinding('Mural encontrado · '+found+' de '+total,captionOf(mural))
+  const celebrate=({id,name})=>enqueue(()=>{
+    get('celebrationArt').innerHTML=celebration(id)
+    get('celebrationName').textContent=name
+    present(get('celebration'),6.4)
+  })
+  const celebrateMural=(mural,found,total)=>enqueue(()=>{
+    get('trophyKind').textContent='Mural encontrado · '+found+' de '+total
+    get('trophyName').textContent=captionOf(mural)
+    present(get('trophy'),4.2)
+  })
+  function progressText(item,stats){
+    if(item.goal===1)return ''
+    const value=Math.min(item.goal,item.progress(stats))
+    return (Number.isInteger(value)?value:value.toFixed(1).replace('.',','))+' / '+item.goal+(item.unit?' '+item.unit:'')
+  }
+  function trophyCard(item,unlocked,stats){
+    const card=document.createElement('li')
+    card.className=unlocked?'done':'locked'
+    card.innerHTML=medal(item.id)
+    const title=document.createElement('strong'),about=document.createElement('small'),count=document.createElement('span')
+    title.textContent=item.name
+    about.textContent=item.description
+    count.textContent=unlocked?'Completado':progressText(item,stats)
+    card.append(title,about,count)
+    return card
+  }
   function showTrophies(){
-    const tracker=achievements()
-    const done=tracker.list.filter(item=>tracker.unlocked[item.id]).length
-    get('trophyCount').textContent=done+' de '+tracker.list.length
-    get('trophies').replaceChildren(...tracker.list.map(item=>{
-      const row=document.createElement('li')
-      const unlocked=!!tracker.unlocked[item.id]
-      const value=Math.min(item.goal,item.progress(tracker.stats))
-      row.className=unlocked?'done':''
-      const title=document.createElement('strong'),count=document.createElement('span'),about=document.createElement('small'),bar=document.createElement('div'),fill=document.createElement('i')
-      title.textContent=item.name
-      count.textContent=unlocked?'✓':item.goal===1?'':(Number.isInteger(value)?value:value.toFixed(1).replace('.',','))+' / '+item.goal+(item.unit?' '+item.unit:'')
-      about.textContent=item.description
-      bar.className='bar'
-      fill.style.width=(unlocked?100:value/item.goal*100)+'%'
-      bar.append(fill)
-      row.append(title,count,about,bar)
-      return row
-    }))
+    const {list,unlocked,stats}=achievements()
+    get('trophyCount').textContent=list.filter(({id})=>unlocked[id]).length+' de '+list.length
+    get('trophies').replaceChildren(...list.map(item=>trophyCard(item,!!unlocked[item.id],stats)))
   }
   function showProfiles(){
     get('profile').replaceChildren(...profiles.list.map(p=>new Option(p.name,p.id,false,p.id===profiles.active)))
