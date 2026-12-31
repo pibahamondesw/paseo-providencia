@@ -8,7 +8,7 @@ const reachOf = ({ width, height }) => Math.min(farthest, 22 + Math.max(width, h
 
 const eyeLevel = 1.5
 
-function isClear({ x, z }, [u, v], top, hides) {
+export function isClear({ x, z }, [u, v], top, hides) {
   const length = Math.hypot(u - x, v - z)
   const steps = Math.ceil(length / 1.5)
   for (let i = 1; i < steps; i++) {

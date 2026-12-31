@@ -1,3 +1,4 @@
+import { breeds } from './breeds.js'
 import { circuits, murals } from './murals.js'
 
 const km = (meters) => meters / 1000
@@ -124,6 +125,13 @@ export function catalog({ gameStations, dutyKinds, courses, topLevel }) {
       goal: 1,
       progress: (s) => Number(s.level >= topLevel),
     },
+    {
+      id: 'dogs',
+      name: 'Amigo de los perritos',
+      description: 'Encuentra todos los tipos de perritos de la ciudad',
+      goal: breeds.length,
+      progress: (s) => breeds.filter(({ name }) => s.dogs.includes(name)).length,
+    },
     ...muralTrophies,
   ]
 }
@@ -144,6 +152,7 @@ const fresh = () => ({
   lastDrop: false,
   streets: [],
   murals: [],
+  dogs: [],
   level: 0,
 })
 
@@ -207,6 +216,10 @@ export function achievementTracker(list, saved = {}, onUnlock = () => {}) {
     raced({ index, penalty }) {
       add(stats.races, index)
       if (!penalty) stats.cleanRace = true
+      check()
+    },
+    spottedDog(name) {
+      add(stats.dogs, name)
       check()
     },
     spotted(mural) {

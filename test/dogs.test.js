@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
+import { visibleDog } from '../src/dog-spotter.js'
+import { elevation } from '../src/terrain.js'
 import { dogs } from '../src/dogs.js'
 import { breedOf, breeds } from '../src/breeds.js'
 
@@ -71,4 +73,18 @@ test('El perro se ajusta al borde de la vereda y la correa queda en la mano del 
   assert.ok(root.position.x < -s.width - 0.2)
   assert.equal(root.position.y, 0.13)
   assert.ok(leash[0].distanceTo(hand) < 1e-6)
+})
+
+test('Solo se reconocen perros cercanos a la vista y sin edificios de por medio', () => {
+  const camera = new T.PerspectiveCamera(50, 1, 0.1, 500)
+  camera.position.y = elevation(0, 0) + 1.5
+  camera.updateMatrixWorld()
+  const owner = { dog: true, seed: 5, yaw: 0, x: 0, z: -10 }
+  const sight = (changes, hides = () => false) => visibleDog({ ...owner, ...changes }, camera, hides, [])
+  assert.equal(sight({}), breedOf(owner.seed).name)
+  assert.equal(sight({ hidden: true }), undefined)
+  assert.equal(sight({ z: 10 }), undefined)
+  assert.equal(sight({ x: 15 }), undefined)
+  assert.equal(sight({ z: -60 }), undefined)
+  assert.equal(sight({}, () => true), undefined)
 })

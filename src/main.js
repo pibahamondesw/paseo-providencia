@@ -38,6 +38,7 @@ import { pesos } from './refuel.js'
 import { metroEntrances } from './metro.js'
 import { achievementTracker, catalog } from './achievements.js'
 import { murals } from './murals.js'
+import { visibleDog } from './dog-spotter.js'
 import { muralSpotter } from './mural-spotter.js'
 import { stations, isLive } from './radio.js'
 import { courses } from './race.js'
@@ -336,7 +337,13 @@ async function start() {
     progress.spotted(mural.id)
     save()
   })
-  const lookForMurals = (elapsed) => {
+  const lookAround = (elapsed) => {
+    for (const person of world.people) {
+      const name = visibleDog(person, camera, places.hides, progress.stats.dogs)
+      if (!name) continue
+      progress.spottedDog(name)
+      save()
+    }
     camera.getWorldDirection(gaze).setY(0).normalize()
     const halfView = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect)
     spotMurals({ x: car.x, z: car.z, dx: gaze.x, dz: gaze.z, halfView }, elapsed, progress.stats.murals)
@@ -550,7 +557,7 @@ async function start() {
       duty.counted = duty.desk.completed
       progress.served(duty.desk.state.kind)
     }
-    if (view < 2 && !collection) lookForMurals(elapsed)
+    if (view < 2 && !collection) lookAround(elapsed)
     const listening = input.listening()
     progress.drive({
       meters: Math.abs(car.speed) * elapsed,
